@@ -28,14 +28,42 @@ pub struct Proc {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Hold { System, Display, Lid }
 
+/// Test overrides. CAFFAI_FAKE_X=value, or CAFFAI_FAKE_X=@/some/file to read the value from a file every time,
+/// so a test can change a reading in the middle of a session.
+fn fake(name: &str) -> Option<String> {
+    let v = std::env::var(name).ok()?;
+    match v.strip_prefix('@') { Some(path) => std::fs::read_to_string(path).ok().map(|t| t.trim().to_string()), None => Some(v) }
+}
+
 /// Battery as the engine sees it. CAFFAI_FAKE_BATTERY=15 means 15% on battery, so tests can check the floor while plugged in.
 pub fn power() -> Option<(i64, bool)> {
-    match std::env::var("CAFFAI_FAKE_BATTERY") { Ok(v) => v.parse().ok().map(|p| (p, false)), Err(_) => battery() }
+    match fake("CAFFAI_FAKE_BATTERY") { Some(v) => v.parse().ok().map(|p| (p, false)), None => battery() }
 }
 
 /// Thermal level as the engine sees it. CAFFAI_FAKE_HEAT=2 (serious) lets tests check the heat stop.
 pub fn heat() -> u8 {
-    std::env::var("CAFFAI_FAKE_HEAT").ok().and_then(|v| v.parse().ok()).unwrap_or_else(thermal)
+    fake("CAFFAI_FAKE_HEAT").and_then(|v| v.parse().ok()).unwrap_or_else(thermal)
+}
+
+/// Battery temperature as the engine sees it. CAFFAI_FAKE_TEMP=47.5 lets tests check the temperature limit.
+pub fn temp_c() -> Option<f64> {
+    match fake("CAFFAI_FAKE_TEMP") { Some(v) => v.parse().ok(), None => battery_temp() }
+}
+
+/// What pmset says about disablesleep. CAFFAI_FAKE_SLEEPDISABLED=0|1 lets tests simulate a helper that didn't respond.
+pub fn sleep_off() -> Option<bool> {
+    match fake("CAFFAI_FAKE_SLEEPDISABLED") { Some(v) => Some(v == "1"), None => sleep_disabled() }
+}
+
+/// A desktop notification. CAFFAI_NO_NOTIFY=1 silences it (tests).
+pub fn notify(msg: &str) {
+    if std::env::var_os("CAFFAI_NO_NOTIFY").is_none() { notify_now(msg) }
+}
+
+/// Lid state as the safety rules see it. CAFFAI_FAKE_LID=1 simulates a closed lid for tests.
+/// (The display dimmer keeps using the real state, so a test never touches the real brightness.)
+pub fn lid_closed() -> bool {
+    match fake("CAFFAI_FAKE_LID") { Some(v) => v == "1", None => clamshell_closed() }
 }
 
 pub fn thermal_name(level: u8) -> &'static str {

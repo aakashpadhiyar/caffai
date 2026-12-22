@@ -37,17 +37,22 @@ Linux (CLI only): `cd core && cargo build --release`, then put `target/release/c
 
 ```sh
 caffai                           # what is on, and until when
-caffai on 90m                    # also: 1h30, until 6pm, quiet 10m, signal agent
+caffai on 90m                    # also: 1h30, 2d, until 6pm, until tomorrow 9am, quiet 10m, signal agent
 caffai off
+caffai status -q                 # no output; exit 0 when awake, 1 when not, for scripts
 caffai run -- cargo build        # awake while a command runs, exit code passed through
 caffai watch app Xcode           # or: watch file ~/big.dmg | watch pid 1234
 caffai agent                     # profiles: agent build download present overnight
 caffai why                       # what is keeping the Mac awake right now
 caffai doctor
-caffai hooks claude-code         # keep awake only while a coding agent works
+caffai hooks claude-code         # keep awake only while a coding agent works (--wait 20m|off: what to do at an approval prompt)
+caffai hooks shell               # the same idea for any script: run, or signal with a lease
+caffai log --since 1d --json     # what started and ended sessions, and why
 ```
 
-Sessions live in a small background process, `caffai serve`, which the CLI or the app starts when needed and which exits after a minute with nothing on. The menu bar app is only a view of it, so a session started in the terminal shows up in the menu and the other way round. Quitting the app ends the session.
+Flags are checked: `caffai on 10m --flor 50` is an error with a suggestion, not a silent no-op, and `--` ends the flags (`caffai on -- -5m` is a bad duration, not an endless session). Durations go up to 30 days. Completions for zsh, bash and fish are generated from the same flag tables (`caffai completions zsh`).
+
+Sessions live in a small background process, `caffai serve`, which the CLI or the app starts when needed and which exits after a minute with nothing on. The menu bar app is only a view of it, so a session started in the terminal shows up in the menu and the other way round. Quitting the app ends the session, unless it was started from a terminal or a hook: then the app asks whether to leave it running.
 
 Profiles live in `~/.config/caffai/profiles.toml`; a `.caffai.toml` in a project folder overrides them (`caffai profile edit` writes a commented template).
 
@@ -63,7 +68,9 @@ macOS can't keep one app awake while others sleep, because sleep is system-wide.
 
 ## Lid closed
 
-Needs a root helper (`caffai lid install`, or Settings → Lid & Power; macOS asks for your password). While a caffai process holds a `caffai lid` assertion, `caffai-lid` runs `pmset -a disablesleep 1`; when the assertion is gone it runs `disablesleep 0` within a second, and puts the Mac to sleep 20 s later if the lid is still shut. It only honours assertions from the executables it was installed with. Remove it with `caffai lid uninstall`.
+Needs a root helper (`caffai lid install`, or Settings → Lid & Power; macOS asks for your password). While a caffai process holds a `caffai lid` assertion, `caffai-lid` runs `pmset -a disablesleep 1`; when the assertion is gone it runs `disablesleep 0` within a second, and puts the Mac to sleep 20 s later if the lid is still shut. It only honours assertions from the executables it was installed with: the ones at the paths where you ran `caffai lid install`. That is why `install` refuses to run from a disk image, Downloads or a temp folder, and why the app asks you to move itself to Applications first. If you later run a different copy, `caffai lid status`, `caffai doctor` and the menu say "installed, but doesn't trust this copy" instead of "ready", and a closed-lid session starts with a warning. `caffai lid install` again fixes it. Remove it with `caffai lid uninstall`.
+
+Five seconds after a closed-lid session starts, caffai asks `pmset` whether sleep really is disabled. If not (the helper is stopped or doesn't trust this copy), it warns and logs it.
 
 While the lid is shut, the built-in display is turned all the way down and put back to your level when you open it. The saved level is kept on disk, so it comes back even if caffai crashed while the lid was closed.
 
@@ -71,7 +78,26 @@ Tested 2026-12-21 on an M-series MacBook on battery: lid closed for 1 min 45 s, 
 
 ## Safety stops
 
-A session ends on battery below the floor (default 20%) or at a serious thermal state, and never blocks an explicit Sleep.
+A session ends, with a log entry and a notification, when:
+
+- the battery is below the floor (default 20%, `--floor`, or Settings);
+- the Mac reaches a serious thermal state (Settings → "When the Mac runs hot" can make this log-only);
+- the lid is closed and the battery is above `max_temp` (default 45 °C);
+- the lid is closed, on battery, and the battery is below `lid_floor` (default 30%, never lower than the session's own floor) or the thermal state reaches `lid_heat` (default "fair");
+- a closed-lid session has been running longer than `lid_max` (default 4 h, counted from when it started, and even if a hook keeps renewing it);
+- a signal's lease runs out (a hook that stopped reporting can't keep the Mac awake: `--ttl` is at most 1 h).
+
+It never blocks an explicit Sleep from the Apple menu. The closed-lid limits live in `~/.config/caffai/config.toml`, a file the app never writes:
+
+```toml
+max_temp = 45            # °C, battery temperature; 0 turns it off
+lid_max  = "4h"          # or "off"
+lid_floor = 30           # percent
+lid_heat = "fair"        # or "serious"
+signals  = ["agent", "build"]   # names `caffai signal` accepts; leave out to allow any
+```
+
+`caffai doctor` prints the limits in effect and anything in the file it couldn't read. On macOS 27 the battery temperature comes from the battery's HID temperature sensor, since the usual IOKit key is gone.
 
 ## Linux
 
@@ -95,7 +121,17 @@ Triggers (Wi-Fi, power, display, app rules), Drive Alive, mouse nudge, global ho
 
 ## Testing
 
-`./build.sh` runs the unit checks. For anything that starts a session, isolate it so it can't reach a caffai you are running or touch your real apps:
+`./build.sh test` runs everything without touching `build/` (about a minute): the Rust unit tests, then three end-to-end suites against the release binary.
+
+| Suite | What it covers |
+|---|---|
+| `tests/cli.sh` | every command and exit code, flag and duration checks, signals (lapse vs explicit off), each safety stop with faked readings, `update`, profiles, log rotation, hooks, completions, a stalled client, lid status without installing anything |
+| `tests/focus.sh` | Focus Run against fake `Zz*.app` busy loops: slow, freeze, apps that vanish, recovery after `kill -9` of the engine |
+| `tests/app.sh` | the menu bar `Model` and popover against a real engine: toggles edit a session instead of restarting it, status decoding, popover sizes, polling that can't block the main thread |
+
+Each suite copies the binary to a temp folder (which the root lid helper doesn't trust), uses its own socket, config and apps folder, never installs the lid helper and never touches `pmset disablesleep`. `lid install` and `lid uninstall` refuse outright while `CAFFAI_SUPPORT` is set. The fakes: `CAFFAI_FAKE_BATTERY`, `CAFFAI_FAKE_HEAT`, `CAFFAI_FAKE_TEMP`, `CAFFAI_FAKE_LID`, `CAFFAI_FAKE_SLEEPDISABLED` (each takes a value or `@/path/to/file`, re-read every time), `CAFFAI_LID_PLIST`, `CAFFAI_CHECK_EVERY`, `CAFFAI_NO_NOTIFY`.
+
+For anything else that starts a session, isolate it so it can't reach a caffai you are running or touch your real apps:
 
 ```sh
 export CAFFAI_SUPPORT=/tmp/caffai-test           # own socket, ledger, config and log
@@ -115,6 +151,7 @@ core/              Rust: the caffai command, `caffai serve` and caffai-lid
 app/               Swift: menu bar popover and settings, a client of the core
 docs/              the website (GitHub Pages, plain HTML/CSS/JS)
 packaging/         the Homebrew tap: cask (app) and formula (CLI)
+tests/             cli.sh, focus.sh, app.sh (+ app/main.swift): end-to-end suites
 design/            the plan page
 ```
 

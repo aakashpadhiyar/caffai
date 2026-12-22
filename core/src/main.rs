@@ -16,17 +16,55 @@ fn die(msg: &str, code: i32) -> ! {
 
 const BOOL_FLAGS: [&str; 6] = ["lid", "json", "no-fallback", "quiet", "q", "help"];
 
+// The flags each command accepts: one table for parsing and for shell completions.
+const COMMON: &[&str] = &["keep", "pause", "others", "display", "lid", "floor", "no-fallback"];
+const ON_FLAGS: &[&str] = &["keep", "pause", "others", "display", "lid", "floor", "no-fallback", "profile"];
+const FOCUS_FLAGS: &[&str] = &["keep", "pause", "others", "display", "lid", "floor", "no-fallback", "for"];
+const SIGNAL_FLAGS: &[&str] = &["ttl", "quiet", "q", "no-fallback"];
+const STATUS_FLAGS: &[&str] = &["json", "quiet", "q"];
+const LOG_FLAGS: &[&str] = &["since", "json"];
+const HOOKS_FLAGS: &[&str] = &["wait"];
+
+fn flags_of(cmd: &str) -> &'static [&'static str] {
+    match cmd {
+        "on" => ON_FLAGS,
+        "focus" => FOCUS_FLAGS,
+        "run" | "watch" | "lid" | "profile" => COMMON,
+        "signal" => SIGNAL_FLAGS,
+        "status" | "st" => STATUS_FLAGS,
+        "log" => LOG_FLAGS,
+        "hooks" => HOOKS_FLAGS,
+        _ => &[],
+    }
+}
+
 /// Words and --flags. Boolean flags take no value; others take the next word or --key=value.
-fn parse_args(args: &[String]) -> (Vec<String>, HashMap<String, String>) {
+/// A flag the command doesn't have is an error (with a suggestion), never silently ignored.
+/// `--` ends the flags: everything after it is a plain word, so `caffai on -- -5m` is a bad duration, not an endless session.
+fn parse_args(args: &[String], allowed: &[&str]) -> (Vec<String>, HashMap<String, String>) {
     let (mut pos, mut f, mut i) = (vec![], HashMap::new(), 0);
     while i < args.len() {
         let a = &args[i];
+        if a == "--" { pos.extend(args[i + 1..].iter().cloned()); break }
         if a.starts_with('-') && a.len() > 1 {
             let key = a.trim_start_matches('-');
-            if let Some((k, v)) = key.split_once('=') { f.insert(k.to_string(), v.to_string()); }
-            else if BOOL_FLAGS.contains(&key) { f.insert(key.to_string(), "1".into()); }
-            else if i + 1 < args.len() { f.insert(key.to_string(), args[i + 1].clone()); i += 1 }
-            else { die(&format!("--{key} needs a value"), 2) }
+            let (name, inline) = match key.split_once('=') { Some((k, v)) => (k, Some(v.to_string())), None => (key, None) };
+            if name == "help" { cmd_help(); exit(0) }
+            if !allowed.contains(&name) {
+                let near = allowed.iter().min_by_key(|n| edit_distance(name, n)).filter(|n| edit_distance(name, n) <= 2);
+                let mut msg = format!("unknown flag {a}");
+                match near {
+                    Some(n) => msg += &format!(". Did you mean --{n}?"),
+                    None if allowed.is_empty() => msg += ". This command takes no flags",
+                    None => msg += &format!(". Flags here: {}", allowed.iter().map(|n| format!("--{n}")).collect::<Vec<_>>().join(" ")),
+                }
+                if !a.starts_with("--") { msg += ". (A value that starts with - goes after --)" }
+                die(&msg, 2)
+            }
+            if let Some(v) = inline { f.insert(name.to_string(), v); }
+            else if BOOL_FLAGS.contains(&name) { f.insert(name.to_string(), "1".into()); }
+            else if i + 1 < args.len() && !args[i + 1].starts_with("--") { f.insert(name.to_string(), args[i + 1].clone()); i += 1 }
+            else { die(&format!("--{name} needs a value"), 2) }
         } else {
             pos.push(a.clone())
         }
@@ -104,7 +142,7 @@ fn start_session(mut spec: SessionSpec, f: &HashMap<String, String>) {
             }
         }
     }
-    let r = call(&Req { spec: Some(spec), ..Req::cmd("start") }, f.contains_key("no-fallback"));
+    let r = call(&Req { spec: Some(spec), by: Some("terminal".into()), ..Req::cmd("start") }, f.contains_key("no-fallback"));
     if !r.ok { die(&r.msg, 1) }
     println!("{}", r.msg);
     if let Some(n) = note { println!("{n}") }
@@ -113,15 +151,17 @@ fn start_session(mut spec: SessionSpec, f: &HashMap<String, String>) {
 // MARK: commands
 
 fn cmd_status(a: &[String]) {
-    let (_, f) = parse_args(a);
+    let (_, f) = parse_args(a, STATUS_FLAGS);
     let s = current_status();
+    // `caffai status -q`: no output, exit 0 when something is keeping the machine awake and 1 when not, for scripts
+    if f.contains_key("q") || f.contains_key("quiet") { exit(if s.on { 0 } else { 1 }) }
     if f.contains_key("json") { println!("{}", serde_json::to_string_pretty(&s).unwrap_or_default()); return }
     for l in describe(&s) { println!("{l}") }
     if !s.signals.is_empty() { println!("signals: {}", s.signals.join(", ")) }
 }
 
 fn cmd_on(a: &[String]) {
-    let (pos, f) = parse_args(a);
+    let (pos, f) = parse_args(a, ON_FLAGS);
     let mut spec = SessionSpec::default();
     if let Some(p) = f.get("profile") { spec = profiles().spec(p).unwrap_or_else(|e| die(&e, 2)) }
     if !pos.is_empty() { spec.until = duration(&pos) }
@@ -140,7 +180,7 @@ fn cmd_off() {
 }
 
 fn cmd_focus(a: &[String]) {
-    let (pos, f) = parse_args(a);
+    let (pos, f) = parse_args(a, FOCUS_FLAGS);
     if pos.is_empty() { die("usage: caffai focus <app>... [--others slow|freeze|leave] [--for 2h | --for \"quiet 10m\"] [--lid]", 2) }
     let mut spec = SessionSpec { until: UntilSpec { minutes: Some(10), ..UntilSpec::of("quiet") }, keep: pos, ..Default::default() };
     if let Some(d) = f.get("for") { spec.until = duration(&[d.clone()]) }
@@ -150,13 +190,13 @@ fn cmd_focus(a: &[String]) {
 
 fn cmd_run(a: &[String]) {
     let Some(dd) = a.iter().position(|x| x == "--").filter(|d| d + 1 < a.len()) else { die("usage: caffai run [--display awake] -- <command> [args...]", 2) };
-    let (_, f) = parse_args(&a[..dd]);
+    let (_, f) = parse_args(&a[..dd], COMMON);
     let cmd = &a[dd + 1..];
     let mut child = Command::new(&cmd[0]).args(&cmd[1..]).spawn().unwrap_or_else(|e| die(&format!("can't run {}: {e}", cmd[0]), 1));
     let pid = child.id() as i32;
     let mut spec = SessionSpec { until: UntilSpec { pid: Some(pid), ..UntilSpec::of("pid") }, profile: Some(format!("run {}", cmd[0])), ..Default::default() };
     apply_flags(&mut spec, &f);
-    let r = call(&Req { spec: Some(spec), ..Req::cmd("start") }, false);
+    let r = call(&Req { spec: Some(spec), by: Some(format!("run {}", cmd[0])), ..Req::cmd("start") }, false);
     if r.ok { println!("awake while {} runs · pid {pid}", cmd[0]) } else { eprintln!("caffai: {}", r.msg) }
     unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) }; // Ctrl-C goes to the command; we just report how it ended
     let st = child.wait();
@@ -169,7 +209,7 @@ fn cmd_run(a: &[String]) {
 }
 
 fn cmd_watch(a: &[String]) {
-    let (pos, f) = parse_args(a);
+    let (pos, f) = parse_args(a, COMMON);
     if pos.len() < 2 { die("usage: caffai watch app <name> | file <path> | pid <number>", 2) }
     let target = pos[1..].join(" ");
     let until = match pos[0].as_str() {
@@ -188,10 +228,14 @@ fn cmd_watch(a: &[String]) {
 }
 
 fn cmd_lid(a: &[String]) {
-    let (pos, f) = parse_args(a);
+    let (pos, f) = parse_args(a, COMMON);
     match pos.first().map(String::as_str) {
         Some("install") if cfg!(target_os = "macos") => {
             let Some((h, allowed)) = lid::helper_paths() else { die("can't find caffai-lid next to this program", 1) };
+            let me = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| p.display().to_string()).unwrap_or_default();
+            if lid::is_temporary(&me, &home().display().to_string()) {
+                die("this copy of caffai is in a temporary place (a disk image, Downloads or a temp folder), which goes away. Move caffai.app to Applications, open it from there, then run this again", 1)
+            }
             println!("installing the lid helper. macOS will ask for your administrator password.");
             lid::install(&h, &allowed).unwrap_or_else(|e| die(&e, 1));
             println!("installed. Closed-lid mode is ready: caffai lid on")
@@ -210,7 +254,16 @@ fn cmd_lid(a: &[String]) {
         }
         Some("status") | None => {
             let s = current_status();
-            println!("helper: {}", if sys::lid_ready() { if cfg!(target_os = "macos") { "installed" } else { "logind (nothing to install)" } } else if cfg!(target_os = "macos") { "not installed (caffai lid install)" } else { "systemd-inhibit not found" });
+            if cfg!(target_os = "macos") {
+                println!("helper: {}", lid::state().describe());
+                match lid::helper_current() {
+                    Some(true) => println!("helper version: matches this build"),
+                    Some(false) => println!("helper version: differs from this build (caffai lid install updates it)"),
+                    None => {}
+                }
+            } else {
+                println!("helper: {}", if sys::lid_ready() { "logind (nothing to install)" } else { "systemd-inhibit not found" });
+            }
             println!("lid mode: {}", if s.spec.is_some_and(|x| x.lid) { "on" } else { "off" })
         }
         _ => die("usage: caffai lid on | off | install | uninstall | status", 2),
@@ -218,7 +271,7 @@ fn cmd_lid(a: &[String]) {
 }
 
 fn cmd_signal(a: &[String]) {
-    let (pos, f) = parse_args(a);
+    let (pos, f) = parse_args(a, SIGNAL_FLAGS);
     let Some(name) = pos.first().cloned() else { die("usage: caffai signal <name> [on|off] [--ttl 2m]", 2) };
     let on = pos.get(1).is_none_or(|x| x != "off");
     let ttl = match f.get("ttl") { Some(t) => parse_seconds(t).filter(|s| *s > 0).unwrap_or_else(|| die("--ttl like 90s or 3m", 2)), None => 120 };
@@ -231,13 +284,14 @@ fn cmd_signal(a: &[String]) {
 }
 
 fn cmd_profile(a: &[String]) {
-    let (pos, f) = parse_args(a);
+    let (pos, f) = parse_args(a, COMMON);
     let p = profiles();
     match pos.first().map(String::as_str) {
         Some("list") | None => {
             for n in p.names() { println!("{n:<10} {}", p.spec(&n).map(|s| until_text(&s.until)).unwrap_or_else(|_| "invalid".into())) }
             if let Some(pf) = &p.project_file { println!("project file: {}", pf.display()) }
         }
+        Some("names") => { for n in p.names() { println!("{n}") } } // one per line, for shell completion
         Some("show") => {
             let name = pos.get(1).unwrap_or_else(|| die("usage: caffai profile show <name>", 2));
             let s = p.spec(name).unwrap_or_else(|e| die(&e, 1));
@@ -255,7 +309,7 @@ fn cmd_profile(a: &[String]) {
             }
         }
         Some("use") => start_profile(pos.get(1).unwrap_or_else(|| die("usage: caffai profile use <name>", 2)), &f),
-        _ => die("usage: caffai profile list | show <name> | edit | use <name>", 2),
+        _ => die("usage: caffai profile list | names | show <name> | edit | use <name>", 2),
     }
 }
 
@@ -283,7 +337,19 @@ fn cmd_doctor() {
     let names: BTreeSet<&str> = l.iter().map(|e| e.name.as_str()).collect();
     println!("ledger: {} process{} slowed or paused{}", l.len(), if l.len() == 1 { "" } else { "es" },
         if l.is_empty() { String::new() } else { format!(" → {}", names.into_iter().collect::<Vec<_>>().join(", ")) });
-    println!("lid: {}", if sys::lid_ready() { "ready" } else if cfg!(target_os = "macos") { "helper not installed" } else { "systemd-inhibit not found" });
+    println!("lid: {}", if cfg!(target_os = "macos") { lid::state().describe() } else if sys::lid_ready() { "ready" } else { "systemd-inhibit not found" });
+    if cfg!(target_os = "macos") {
+        match lid::helper_current() {
+            Some(true) => println!("lid helper: matches this build"),
+            Some(false) => println!("lid helper: differs from this build: run caffai lid install"),
+            None => {}
+        }
+    }
+    let (limits, bad) = caffai::safety::Limits::parse(&std::fs::read_to_string(config_toml_path()).unwrap_or_default());
+    println!("limits: closed lid ends above {:.0}°C battery temperature, after {}, below {}% battery or at thermal \"{}\"; signals {}",
+        limits.max_temp, if limits.lid_max > 0 { fmt_left(limits.lid_max) } else { "no cap".into() }, limits.lid_floor,
+        sys::thermal_name(limits.lid_heat), if limits.signals.is_empty() { "any name".to_string() } else { limits.signals.join(", ") });
+    for w in bad { println!("  warning: {w}") }
     match sys::power() { Some((p, ac)) => println!("battery: {p}% {} · floor {}%", if ac { "on power" } else { "on battery" }, c.floor), None => println!("battery: none") }
     println!("thermal: {}", sys::thermal_name(sys::heat()));
     let p = Profiles::load(&std::env::current_dir().unwrap_or_default());
@@ -292,12 +358,16 @@ fn cmd_doctor() {
 }
 
 fn cmd_log(a: &[String]) {
-    let (_, f) = parse_args(a);
-    let since = f.get("since").and_then(|s| parse_seconds(s)).map(|s| now() - s).unwrap_or(i64::MIN);
-    let Ok(text) = std::fs::read_to_string(log_path()) else { println!("no history yet"); return };
+    let (_, f) = parse_args(a, LOG_FLAGS);
+    let since = match f.get("since") {
+        Some(s) => parse_seconds(s).filter(|n| *n > 0).map(|s| now() - s).unwrap_or_else(|| die("--since like 90m or 1d", 2)),
+        None => i64::MIN,
+    };
+    let Ok(text) = std::fs::read_to_string(log_path()) else { if !f.contains_key("json") { println!("no history yet") } return };
     for line in text.lines() {
         let Ok(d) = serde_json::from_str::<HashMap<String, String>>(line) else { continue };
         let Some(t) = d.get("t").and_then(|t| parse_iso(t)).filter(|t| *t >= since) else { continue };
+        if f.contains_key("json") { println!("{line}"); continue }
         println!("{}  {:<6} {}", strftime(t, "%b %e %H:%M"), d.get("event").map(String::as_str).unwrap_or(""), d.get("detail").map(String::as_str).unwrap_or(""));
     }
 }
@@ -308,25 +378,106 @@ fn cmd_apps() {
 }
 
 fn cmd_hooks(a: &[String]) {
-    if a.first().map(String::as_str) != Some("claude-code") { die("usage: caffai hooks claude-code", 2) }
-    println!(r#"{{
+    let (pos, f) = parse_args(a, HOOKS_FLAGS);
+    match pos.first().map(String::as_str) {
+        Some("claude-code") => {
+            // While the agent waits for an approval nothing else signals, so the Notification hook decides what happens then:
+            // keep the session for --wait (default 20m), or end it at once with --wait off.
+            let wait = f.get("wait").map(String::as_str).unwrap_or("20m");
+            let notify = if wait == "off" {
+                "caffai signal agent off -q".to_string()
+            } else {
+                let secs = parse_seconds(wait).filter(|s| (1..=caffai::safety::MAX_TTL).contains(s)).unwrap_or_else(|| die("--wait is a time up to 1h like 20m, or off", 2));
+                format!("caffai signal agent --ttl {secs}s -q")
+            };
+            eprintln!("{}", if wait == "off" { "caffai: when the agent waits for approval, the session ends at once (--wait 20m keeps it instead)".to_string() }
+                      else { format!("caffai: when the agent waits for approval, the session stays for {wait} (--wait off ends it at once)") });
+            println!(r#"{{
   "hooks": {{
     "UserPromptSubmit": [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }}] }}],
     "PostToolUse":      [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }}] }}],
+    "Notification":     [{{ "hooks": [{{ "type": "command", "command": "{notify}" }}] }}],
     "Stop":             [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent off -q" }}] }}]
   }}
 }}"#);
+        }
+        Some("shell") => println!(r#"# caffai from any script or agent wrapper
+caffai run -- your-command --args     # awake while one command runs, back to normal when it ends
+
+caffai signal job --ttl 3m -q         # starts a session if none is running; call it at least every 3 minutes
+caffai signal job off -q              # when the job is done (if the calls just stop, the session ends 3 minutes later)"#),
+        _ => die("usage: caffai hooks claude-code [--wait 20m|off] | shell", 2),
+    }
 }
 
 const COMMANDS: [&str; 17] = ["status", "on", "off", "run", "watch", "lid", "focus", "profile", "signal", "why", "doctor", "log", "apps", "hooks", "completions", "about", "help"];
 
-fn cmd_completions(a: &[String]) {
+const SUBS: &[(&str, &[&str])] = &[
+    ("lid", &["on", "off", "install", "uninstall", "status"]), ("profile", &["list", "names", "show", "edit", "use"]),
+    ("watch", &["app", "file", "pid"]), ("hooks", &["claude-code", "shell"]), ("completions", &["zsh", "bash", "fish"]),
+];
+const VALUES: &[(&str, &[&str])] = &[("others", &["slow", "freeze", "leave"]), ("display", &["sleep", "awake"])];
+const PROFILE_NAMES: &str = "caffai profile names 2>/dev/null";
+
+fn dashed(c: &str) -> String { flags_of(c).iter().map(|f| if f.len() == 1 { format!("-{f}") } else { format!("--{f}") }).collect::<Vec<_>>().join(" ") }
+
+/// Completion scripts built from the same tables the parser uses, so a new flag is completed the day it exists.
+fn completions(shell: &str) -> Option<String> {
     let cmds = COMMANDS.join(" ");
-    match a.first().map(String::as_str) {
-        Some("zsh") => println!("#compdef caffai\n_arguments '1: :({cmds})'"),
-        Some("bash") => println!("_caffai() {{ COMPREPLY=($(compgen -W \"{cmds}\" -- \"${{COMP_WORDS[1]}}\")); }}\ncomplete -F _caffai caffai"),
-        Some("fish") => println!("complete -c caffai -f -a \"{cmds}\""),
-        _ => die("usage: caffai completions zsh|bash|fish", 2),
+    let mut o = String::new();
+    // the body shared by bash and zsh: what to offer for the word being typed
+    let branch = |zsh: bool| -> String {
+        let offer = |words: &str| if zsh { format!("compadd -- {words}") } else { format!("COMPREPLY=($(compgen -W \"{words}\" -- \"$cur\"))") };
+        let second_word = if zsh { "(( CURRENT == 3 ))" } else { "[ \"$COMP_CWORD\" -eq 2 ]" };
+        let mut s = String::from(if zsh { "  case $prev in\n" } else { "  case \"$prev\" in\n" });
+        for (k, v) in VALUES { s += &format!("    --{k}) {}; return ;;\n", offer(&v.join(" "))) }
+        s += "  esac\n";
+        s += if zsh { "  case $cmd in\n" } else { "  case \"$cmd\" in\n" };
+        for c in COMMANDS {
+            let has_subs = SUBS.iter().find(|x| x.0 == c);
+            if flags_of(c).is_empty() && has_subs.is_none() { continue }
+            match has_subs {
+                Some((_, subs)) => s += &format!("    {c}) if {second_word}; then {}; else {}; fi ;;\n", offer(&subs.join(" ")), offer(&dashed(c))),
+                None => s += &format!("    {c}) {} ;;\n", offer(&dashed(c))),
+            }
+        }
+        s += "  esac\n";
+        s
+    };
+    match shell {
+        "bash" => {
+            o += &format!("_caffai() {{\n  local cur=${{COMP_WORDS[COMP_CWORD]}} prev=${{COMP_WORDS[COMP_CWORD-1]}} cmd=${{COMP_WORDS[1]}}\n");
+            o += &format!("  if [ \"$COMP_CWORD\" -eq 1 ]; then\n    COMPREPLY=($(compgen -W \"{cmds} $({PROFILE_NAMES})\" -- \"$cur\")); return\n  fi\n");
+            o += &branch(false);
+            o += "}\ncomplete -F _caffai caffai\n";
+        }
+        "zsh" => {
+            o += "#compdef caffai\n_caffai() {\n  local cmd=$words[2] prev=$words[CURRENT-1]\n";
+            o += &format!("  if (( CURRENT == 2 )); then\n    compadd -- {cmds} ${{(f)\"$({PROFILE_NAMES})\"}}\n    return\n  fi\n");
+            o += &branch(true);
+            o += "}\n_caffai \"$@\"\n";
+        }
+        "fish" => {
+            o += &format!("complete -c caffai -f\ncomplete -c caffai -n '__fish_use_subcommand' -a '{cmds}'\n");
+            o += &format!("complete -c caffai -n '__fish_use_subcommand' -a '({PROFILE_NAMES})'\n");
+            for c in COMMANDS {
+                for f in flags_of(c) {
+                    let vals = VALUES.iter().find(|v| v.0 == *f).map(|v| format!(" -xa '{}'", v.1.join(" "))).unwrap_or_default();
+                    let flag = if f.len() == 1 { format!("-s {f}") } else { format!("-l {f}") };
+                    o += &format!("complete -c caffai -n '__fish_seen_subcommand_from {c}' {flag}{vals}\n");
+                }
+                if let Some((_, subs)) = SUBS.iter().find(|x| x.0 == c) { o += &format!("complete -c caffai -n '__fish_seen_subcommand_from {c}' -a '{}'\n", subs.join(" ")) }
+            }
+        }
+        _ => return None,
+    }
+    Some(o)
+}
+
+fn cmd_completions(a: &[String]) {
+    match a.first().and_then(|s| completions(s)) {
+        Some(s) => print!("{s}"),
+        None => die("usage: caffai completions zsh|bash|fish", 2),
     }
 }
 
@@ -357,7 +508,7 @@ fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = argv.first().filter(|c| !c.starts_with("--") || *c == "--help" || *c == "--version").cloned() else {
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
-        return cmd_status(&argv); // `caffai`, `caffai --json`
+        return cmd_status(&argv); // `caffai`, `caffai --json`, `caffai -q`
     };
     let rest = &argv[1..];
     if cmd != "serve" {
@@ -385,7 +536,7 @@ fn main() {
         "serve" => server::serve(),
         _ => {
             let names = Profiles::load(&std::env::current_dir().unwrap_or_default()).names();
-            if names.contains(&cmd) { return start_profile(&cmd, &parse_args(rest).1) }
+            if names.contains(&cmd) { return start_profile(&cmd, &parse_args(rest, COMMON).1) }
             let mut msg = format!("no command or profile named '{cmd}'");
             if let Some(b) = COMMANDS.iter().map(|s| s.to_string()).chain(names).min_by_key(|n| edit_distance(&cmd, n)) {
                 if edit_distance(&cmd, &b) <= 2.max(cmd.chars().count() / 3) { msg += &format!(". Did you mean 'caffai {b}'?") }

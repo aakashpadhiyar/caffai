@@ -47,7 +47,7 @@
         </a>
         <button class="btn cmd" data-copy="brew install --cask aakashpadhiyar/caffai/caffai"><span class="pr">$</span> brew install --cask aakashpadhiyar/caffai/caffai<span class="cp" aria-hidden="true">copy</span></button>
       </div>
-      <p class="meta">Version 0.1.0 · macOS 13 or later on Apple silicon · 825 KB download · MIT licence</p>
+      <p class="meta">Version 0.1.1 · macOS 13 or later on Apple silicon · 940 KB download · MIT licence</p>
     </div>
 
     <div class="desk" aria-label="Interactive replica of the caffai menu">
@@ -180,13 +180,14 @@ focus run: keeping Xcode, Simulator, Terminal · slowing others · slowed 14, pa
       <h2>Awake while a coding agent works, asleep when it stops</h2>
       <p>Long agent runs fail quietly when the Mac sleeps halfway through. A timer is the wrong fix: set it too short and the run dies, too long and the laptop stays up all night for nothing.</p>
       <p>caffai uses a signal with a time-to-live instead. The agent's hooks refresh <code>caffai signal agent --ttl 3m</code> on every prompt and every tool call, and turn it off when the agent stops. If the agent hangs or the terminal closes, nothing refreshes the signal, and the session ends by itself a few minutes later.</p>
-      <p><code>caffai hooks claude-code</code> prints a ready-made hook block. The same three commands work from any tool that can run a shell command on an event.</p>
+      <p><code>caffai hooks claude-code</code> prints a ready-made hook block. The Notification line keeps the Mac awake for 20 minutes while the agent waits for you to approve something; <code>--wait off</code> ends the session at once instead, and <code>caffai hooks shell</code> shows the same idea for any script. A signal can never keep the Mac awake for more than an hour without being refreshed.</p>
     </div>
     <div class="file"><div class="file-h">caffai hooks claude-code</div>
 <pre>{
   "hooks": {
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }] }],
     "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }] }],
+    "Notification":     [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 1200s -q" }] }],
     "Stop":             [{ "hooks": [{ "type": "command", "command": "caffai signal agent off -q" }] }]
   }
 }</pre></div>
@@ -247,7 +248,8 @@ focus run: keeping Xcode, Simulator, Terminal · slowing others · slowed 14, pa
         </tbody>
       </table>
       <h3>Safety stops</h3>
-      <p>Every session ends on its own when the battery drops below the floor (20% by default, per profile) or the Mac reaches a serious thermal state. An explicit Sleep from the Apple menu is never blocked.</p>
+      <p>Every session ends on its own when the battery drops below the floor (20% by default, per profile) or the Mac reaches a serious thermal state, and you get a notification saying why. With the lid closed the limits are tighter: it ends above 45 °C battery temperature, below 30% battery, or after 4 hours, whatever the hooks say. Those limits live in <code>~/.config/caffai/config.toml</code>, and <code>caffai doctor</code> prints the ones in effect. An explicit Sleep from the Apple menu is never blocked.</p>
+      <p>The helper only trusts the copy of caffai it was installed from, so install it from Applications, not from the disk image. If you later run a different copy, <code>caffai lid status</code> and the menu say so instead of claiming it is ready.</p>
     </div>
   </div>
 </section>
@@ -395,7 +397,7 @@ rm -rf ~/.config/caffai ~/Library/Application\ Support/caffai</pre></div>
 
 <footer class="foot">
   <div class="wrap foot-in">
-    <span><img src="assets/icon.svg" alt="" width="18" height="18"> caffai 0.1.0</span>
+    <span><img src="assets/icon.svg" alt="" width="18" height="18"> caffai 0.1.1</span>
     <span>Designed and built by <a href="https://aakashpadhiyar.github.io/">Aakash Padhiyar</a></span>
     <span><a href="https://github.com/aakashpadhiyar/caffai">Source</a> · <a href="https://github.com/aakashpadhiyar/caffai/releases">Releases</a> · <a href="https://github.com/aakashpadhiyar/caffai/issues">Issues</a></span>
   </div>

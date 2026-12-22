@@ -22,7 +22,10 @@ impl UntilSpec {
     pub fn of(kind: &str) -> Self { UntilSpec { kind: kind.into(), ..Default::default() } }
 }
 
-/// "90m", "1h30", "1m30", "1.5h", "45s", "90". A bare number is minutes, or seconds right after minutes.
+/// The longest `caffai on` will take: a typo like 99999d shouldn't mean "forever" (and shouldn't overflow a date).
+pub const MAX_DURATION: i64 = 30 * 86400;
+
+/// "90m", "1h30", "2d", "1m30", "1.5h", "45s", "90". A bare number is minutes, or seconds right after minutes.
 pub fn parse_seconds(raw: &str) -> Option<i64> {
     let s: Vec<char> = raw.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
     if s.is_empty() { return None }
@@ -36,6 +39,7 @@ pub fn parse_seconds(raw: &str) -> Option<i64> {
         while k < s.len() && s[k].is_alphabetic() { k += 1 }
         let unit = (k > j).then(|| s[j]);
         total += match unit {
+            Some('d') => n * 86400.0,
             Some('h') => n * 3600.0,
             Some('m') => n * 60.0,
             Some('s') => n,
@@ -50,7 +54,10 @@ pub fn parse_seconds(raw: &str) -> Option<i64> {
 }
 
 /// "18:30", "6pm", "6:30am" → the next time the local clock shows it. The bool says it rolled to tomorrow.
-pub fn parse_clock(raw: &str, now: i64) -> Option<(i64, bool)> {
+pub fn parse_clock(raw: &str, now: i64) -> Option<(i64, bool)> { parse_clock_for(raw, now, false) }
+
+/// Like parse_clock; `tomorrow` forces the next day even if the time hasn't passed yet today.
+pub fn parse_clock_for(raw: &str, now: i64, tomorrow: bool) -> Option<(i64, bool)> {
     let s: String = raw.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
     let (body, ap) = match (s.strip_suffix("am"), s.strip_suffix("pm")) {
         (Some(b), _) => (b, Some(false)),
@@ -79,6 +86,7 @@ pub fn parse_clock(raw: &str, now: i64) -> Option<(i64, bool)> {
         tm.tm_mday += extra_day;
         mktime(&mut tm)
     };
+    if tomorrow { return Some((at(1), false)) }
     let d = at(0);
     if d > now { Some((d, false)) } else { Some((at(1), true)) } // already passed today: tomorrow
 }
@@ -98,10 +106,11 @@ pub fn parse_duration(raw: &str, now: i64) -> Option<(UntilSpec, bool)> {
     let clock = ["until ", "till ", "at "].iter().find_map(|p| t.strip_prefix(p).map(str::to_string))
         .or_else(|| (t.contains(':') || t.ends_with("am") || t.ends_with("pm")).then(|| t.clone()));
     if let Some(c) = clock {
-        let (d, rolled) = parse_clock(&c, now)?;
+        let (c, tomorrow) = match c.strip_prefix("tomorrow") { Some(rest) => (rest.trim().to_string(), true), None => (c, false) };
+        let (d, rolled) = parse_clock_for(&c, now, tomorrow)?;
         return Some((UntilSpec { date: Some(d), ..UntilSpec::of("at") }, rolled));
     }
-    let s = parse_seconds(&t).filter(|s| *s > 0)?;
+    let s = parse_seconds(&t).filter(|s| (1..=MAX_DURATION).contains(s))?;
     Some((UntilSpec { date: Some(now + s), ..UntilSpec::of("at") }, false))
 }
 
@@ -132,6 +141,14 @@ pub(crate) mod tests {
         let (past, rolled) = parse_duration("until 6pm", NINETEEN).unwrap();
         assert_eq!((past.date, rolled), (Some(NINE + 33 * 3600), true), "6pm rolls to tomorrow");
         assert_eq!(parse_duration("17:30", NINE).unwrap().0.kind, "at");
+        assert_eq!(parse_duration("1d", NINE).unwrap().0.date, Some(NINE + 86400));
+        assert_eq!(parse_duration("1d12h", NINE).unwrap().0.date, Some(NINE + 86400 + 12 * 3600));
+        assert!(parse_duration("31d", NINE).is_none() && parse_duration("99999999999d", NINE).is_none(), "more than 30 days is refused");
+        assert_eq!(parse_duration("until 10am", NINE).unwrap().0.date, Some(NINE + 3600), "today");
+        let (tm, rolled) = parse_duration("until tomorrow 10am", NINE).unwrap();
+        assert_eq!((tm.date, rolled), (Some(NINE + 25 * 3600), false), "tomorrow 10am is a day later even though 10am hasn't passed");
+        assert_eq!(parse_duration("tomorrow 9:30", NINE).unwrap().0.date, Some(NINE + 24 * 3600 + 1800));
+        assert!(parse_duration("until tomorrow", NINE).is_none() && parse_duration("tomorrow", NINE).is_none());
         assert!(parse_duration("till 25:00", NINE).is_none());
         assert_eq!(parse_duration("quiet 10m", NINE).unwrap().0.minutes, Some(10));
         assert_eq!(parse_duration("quiet", NINE).unwrap().0.minutes, Some(10));

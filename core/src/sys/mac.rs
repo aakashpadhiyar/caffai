@@ -323,3 +323,50 @@ pub fn front_app() -> Option<String> {
     let path = info.split("path=\"").nth(1)?.split('"').next()?;
     Some(path.trim_end_matches('/').rsplit('/').next()?.trim_end_matches(".app").to_string())
 }
+
+// MARK: battery temperature (HID sensor, the same one BitMeter reads)
+
+#[link(name = "IOKit", kind = "framework")]
+extern "C" {
+    fn IOHIDEventSystemClientCreate(alloc: CFRef) -> CFRef;
+    fn IOHIDEventSystemClientCopyServices(c: CFRef) -> CFRef;
+    fn IOHIDServiceClientCopyProperty(s: CFRef, key: CFRef) -> CFRef;
+    fn IOHIDServiceClientCopyEvent(s: CFRef, kind: i64, options: i32, time: i64) -> CFRef;
+    fn IOHIDEventGetFloatValue(e: CFRef, field: i32) -> f64;
+}
+
+/// Battery temperature in °C. macOS 27 on Apple silicon has no `Temperature` key on AppleSmartBattery,
+/// so this reads the "gas gauge battery" HID sensor. None on a Mac without a battery.
+pub fn battery_temp() -> Option<f64> {
+    // ponytail: the service list is built once and kept for the life of the process (listing costs ~50 ms)
+    static SVC: OnceLock<Option<usize>> = OnceLock::new();
+    let svc = (*SVC.get_or_init(|| unsafe {
+        let client = IOHIDEventSystemClientCreate(std::ptr::null());
+        if client.is_null() { return None }
+        let list = IOHIDEventSystemClientCopyServices(client);
+        if list.is_null() { return None }
+        let key = cfstr("Product");
+        array(list).into_iter().find(|s| {
+            let v = Owned(IOHIDServiceClientCopyProperty(*s, key.0));
+            cf_string(v.0).is_some_and(|n| n == "gas gauge battery")
+        }).map(|s| s as usize)
+    }))? as CFRef;
+    const TEMPERATURE: i64 = 15; // kIOHIDEventTypeTemperature
+    let ev = Owned(unsafe { IOHIDServiceClientCopyEvent(svc, TEMPERATURE, 0, 0) });
+    if ev.0.is_null() { return None }
+    let t = unsafe { IOHIDEventGetFloatValue(ev.0, (TEMPERATURE as i32) << 16) };
+    (t > 0.0 && t < 150.0).then_some(t)
+}
+
+/// Whether `pmset disablesleep` is on right now (what the lid helper sets). None if pmset can't be read.
+pub fn sleep_disabled() -> Option<bool> {
+    let out = std::process::Command::new("/usr/bin/pmset").arg("-g").output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().find(|l| l.trim_start().starts_with("SleepDisabled"))?;
+    Some(line.split_whitespace().last() == Some("1"))
+}
+
+pub fn notify_now(msg: &str) {
+    let esc = msg.replace('\\', "\\\\").replace('"', "\\\"");
+    let _ = std::process::Command::new("/usr/bin/osascript").args(["-e", &format!("display notification \"{esc}\" with title \"caffai\"")]).spawn().map(|mut c| { std::thread::spawn(move || { let _ = c.wait(); }); });
+}

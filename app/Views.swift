@@ -105,6 +105,7 @@ struct PopoverView: View {
                     .toggleStyle(.switch).labelsHidden().tint(accent)
             }
             if let e = m.error { Text(e).font(.system(size: 12)).foregroundColor(.red).fixedSize(horizontal: false, vertical: true) }
+            if m.st.on, let w = m.st.warning { Text(w).font(.system(size: 12)).foregroundColor(.red).fixedSize(horizontal: false, vertical: true) }
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
                 ForEach(Self.durations, id: \.1) { label, value in
@@ -128,11 +129,19 @@ struct PopoverView: View {
             row("Display stays awake", Binding(get: { m.draft.displayAwake }, set: { m.draft.displayAwake = $0 }))
             Divider()
             row("Keep running with lid closed", Binding(get: { m.draft.lid }, set: { m.draft.lid = $0 }))
-            if m.draft.lid && !m.st.helper {
-                Text("Needs the lid helper. Install it in Settings → Lid & Power.").font(.system(size: 11)).foregroundColor(.secondary)
+            if m.draft.lid && !m.helperOK {
+                Text(m.st.helper ? "The lid helper doesn't trust this copy of caffai. Reinstall it in Settings → Lid & Power." : "Needs the lid helper. Install it in Settings → Lid & Power.")
+                    .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Divider()
             focusSection
+            if m.st.on, let lines = m.st.safety, !lines.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(lines, id: \.self) { Text($0).font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
+                }
+                .accessibilityElement(children: .combine).accessibilityLabel("Safety limits")
+            }
             Divider()
             HStack(spacing: 10) {
                 Button("Settings…", action: onSettings)

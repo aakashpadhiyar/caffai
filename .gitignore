@@ -2,3 +2,5 @@ build/
 .DS_Store
 core/target/
 design/
+PLAN.md
+assets/dmg-window.png

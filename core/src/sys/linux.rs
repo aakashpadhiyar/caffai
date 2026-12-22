@@ -177,3 +177,18 @@ pub fn slow_pid(pid: i32, unit: Option<&str>, on: bool) -> bool {
 
 // ponytail: Wayland has no portable "frontmost app"; a frozen app is resumed with `caffai off` or by keeping it.
 pub fn front_app() -> Option<String> { None }
+
+/// Battery temperature in °C from the power supply class (tenths of a degree), if the battery reports one.
+pub fn battery_temp() -> Option<f64> {
+    std::fs::read_dir("/sys/class/power_supply").ok()?.flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("BAT"))
+        .find_map(|e| std::fs::read_to_string(e.path().join("temp")).ok()?.trim().parse::<f64>().ok())
+        .map(|t| t / 10.0)
+}
+
+/// Linux has no equivalent of `pmset disablesleep`: logind's lid inhibitor is a normal inhibitor, so nothing to check.
+pub fn sleep_disabled() -> Option<bool> { None }
+
+pub fn notify_now(msg: &str) {
+    let _ = std::process::Command::new("notify-send").args(["caffai", msg]).spawn().map(|mut c| { std::thread::spawn(move || { let _ = c.wait(); }); });
+}

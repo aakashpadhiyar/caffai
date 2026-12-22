@@ -6,6 +6,7 @@ pub mod focus;
 pub mod lid;
 pub mod profiles;
 pub mod proto;
+pub mod safety;
 pub mod server;
 pub mod sys;
 pub mod util;

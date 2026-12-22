@@ -47,6 +47,9 @@ struct SettingsView: View {
     var general: some View {
         Form {
             Toggle("Open at login", isOn: Binding(get: { login }, set: { v in
+                let path = Bundle.main.bundlePath
+                let ro = (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) ?? false
+                if v, RunLocation.isTemporary(path: path, onReadOnlyVolume: ro) { NSSound.beep(); note = "Move caffai to Applications first: from here the login item would point at a path that goes away."; return }
                 do { try m.setLogin(v); login = v; note = "" } catch { note = "\(error)"; login = m.loginEnabled }
             }))
             message("caffai lives in the menu bar. Click the cup to start or stop a session; right-click for this window.")
@@ -57,7 +60,7 @@ struct SettingsView: View {
     var power: some View {
         Form {
             LabeledContent("Lid helper") {
-                Text(m.st.helper ? "Installed" : "Not installed").foregroundColor(.secondary)
+                Text(m.helperText).foregroundColor(m.helperOK || !m.st.helper ? .secondary : .red)
             }
             HStack {
                 Button(m.st.helper ? "Reinstall" : "Install helper") { run({ try m.installLid() }, ok: "Installed. Closed-lid mode is ready.") }

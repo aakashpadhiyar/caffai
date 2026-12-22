@@ -31,7 +31,7 @@ impl Default for SessionSpec {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct Req {
-    pub cmd: String, // status | start | stop | signal | quit
+    pub cmd: String, // status | start | update | stop | signal | quit
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spec: Option<SessionSpec>,
     /// For start: a duration like "1h" or "quiet 10m", parsed here so the app needs no parser of its own.
@@ -43,6 +43,9 @@ pub struct Req {
     pub on: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttl: Option<i64>,
+    /// Who is asking ("terminal"); the menu bar app leaves it out. Shown in status and used to word the quit prompt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 impl Req {
     pub fn cmd(c: &str) -> Req { Req { cmd: c.into(), ..Default::default() } }
@@ -76,6 +79,15 @@ pub struct Status {
     pub states: BTreeMap<String, String>,
     /// Ready-made "until 18:30 (2h left)" for the menu.
     pub until_text: String,
+    /// ready | missing | untrusted | stopped: whether closed-lid mode will really work for this copy of caffai.
+    pub helper_state: String,
+    /// Something the user should know now, e.g. the lid helper didn't respond.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    /// Battery floor, thermal level, lease and lid cap, in words.
+    pub safety: Vec<String>,
+    /// Who started the session: "menu bar", "signal agent", or "terminal".
+    pub by: String,
 }
 
 pub fn until_text(u: &UntilSpec) -> String {
@@ -111,14 +123,19 @@ pub fn describe(s: &Status) -> Vec<String> {
         l.push(format!("focus run: keeping {} · {verb} · slowed {}, paused {}", sp.keep.join(", "), s.slowed, s.paused));
     }
     if sp.lid {
-        l.push(if !s.helper {
-            "lid: requested, but the helper isn't installed. Run: caffai lid install".into()
-        } else if cfg!(target_os = "macos") {
-            "lid: can close (helper installed)".into()
+        l.push(if s.helper_state == "ready" || (s.helper_state.is_empty() && s.helper) {
+            if cfg!(target_os = "macos") { "lid: can close (helper ready)".into() } else { "lid: can close (logind lid switch inhibited)".into() }
         } else {
-            "lid: can close (logind lid switch inhibited)".into()
+            let why = match s.helper_state.as_str() {
+                "untrusted" => "the helper doesn't trust this copy of caffai, so the lid would not stay awake. Run: caffai lid install",
+                "stopped" => "the helper is installed but not running. Run: caffai lid install",
+                _ => "the helper isn't installed. Run: caffai lid install",
+            };
+            format!("lid: requested, but {why}")
         });
     }
+    if let Some(w) = &s.warning { l.push(format!("warning: {w}")) }
+    for x in &s.safety { l.push(format!("safety: {x}")) }
     l
 }
 

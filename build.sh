@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds build/caffai.app: Swift menu bar app + the Rust core (CLI, engine and lid helper), ad-hoc signed.
 #   ./build.sh            test and build
+#   ./build.sh test       only the tests (never touches build/)
 #   ./build.sh install    also install to ~/Applications and link the CLI into ~/.local/bin
 # Linux (CLI only): cd core && cargo build --release
 set -e
@@ -9,6 +10,10 @@ APP="build/caffai.app"
 
 # the core: unit tests, then release binaries
 (cd core && cargo test --offline --quiet && cargo build --release --offline --quiet)
+
+# end-to-end suites against the release binary, each in its own temp folder with its own engine
+for t in cli focus app; do tests/$t.sh core/target/release/caffai || { echo "tests/$t.sh failed"; exit 1; }; done
+[ "$1" = test ] && { echo "all tests passed"; exit 0; }
 
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin" build/icon.iconset
 cp Info.plist "$APP/Contents/"

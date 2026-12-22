@@ -33,6 +33,10 @@ pub fn sock_path() -> PathBuf { support().join("ctl.sock") }
 pub fn ledger_path() -> PathBuf { support().join("ledger.json") }
 pub fn log_path() -> PathBuf { support().join("log.jsonl") }
 pub fn config_path() -> PathBuf { support().join("config.json") }
+/// Safety limits (signals allow-list, temperature, lid cap). Only the core reads this file; the Swift app never writes it.
+pub fn config_toml_path() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("caffai/config.toml")
+}
 pub fn profiles_path() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("caffai/profiles.toml")
 }
@@ -53,8 +57,12 @@ impl Config {
     }
 }
 
+pub const LOG_LIMIT: u64 = 1_000_000;
+
 pub fn log_event(event: &str, detail: &str) {
     let line = serde_json::json!({ "t": iso(now()), "event": event, "detail": detail }).to_string();
+    // keep the history from growing without end: one older file (log.jsonl.1) is kept
+    if fs::metadata(log_path()).map(|m| m.len()).unwrap_or(0) > LOG_LIMIT { let _ = fs::rename(log_path(), log_path().with_extension("jsonl.1")); }
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(log_path()) {
         let _ = writeln!(f, "{line}");
     }

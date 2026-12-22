@@ -18,6 +18,7 @@ fn main() {
     extern "C" fn on_signal(_: libc::c_int) { STOP.store(true, Ordering::SeqCst) }
 
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--version") { println!("caffai-lid {}", env!("CARGO_PKG_VERSION")); return }
     let dry = args.first().is_some_and(|a| a == "--dry");
     if dry { args.remove(0); }
     let allowed: std::collections::HashSet<String> = args.into_iter().collect();

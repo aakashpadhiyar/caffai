@@ -16,7 +16,12 @@ OUT=build/release DMG=build/release/caffai.dmg RW=build/release/rw.dmg STAGE=bui
 rm -rf $OUT && mkdir -p $STAGE/.background
 cp -R build/caffai.app $STAGE/
 ln -s /Applications $STAGE/Applications
-swift assets/svg2png.swift assets/dmg-background.svg $STAGE/.background/background.png 640 400
+# Background at 1x and 2x in one TIFF, so it stays sharp on Retina displays.
+sed "s/CAFFAI VERSION/CAFFAI $VER/" assets/dmg-background.svg > $OUT/dmg-background.svg
+swift assets/svg2png.swift $OUT/dmg-background.svg $OUT/bg.png 640 400
+swift assets/svg2png.swift $OUT/dmg-background.svg $OUT/bg@2x.png 1280 800
+tiffutil -cathidpicheck $OUT/bg.png $OUT/bg@2x.png -out $STAGE/.background/background.tiff 2>/dev/null
+rm -f $OUT/bg.png $OUT/bg@2x.png $OUT/dmg-background.svg
 
 hdiutil create -quiet -volname "$VOL" -srcfolder $STAGE -fs HFS+ -format UDRW -ov $RW
 DEV=$(hdiutil attach -readwrite -noverify -noautoopen $RW | awk '/Apple_HFS/ {print $1}')
@@ -33,7 +38,7 @@ tell application "Finder"
     set arrangement of opts to not arranged
     set icon size of opts to 112
     set text size of opts to 13
-    set background picture of opts to file ".background:background.png"
+    set background picture of opts to file ".background:background.tiff"
     set position of item "caffai.app" of container window to {170, 210}
     set position of item "Applications" of container window to {470, 210}
     update without registering applications
@@ -51,7 +56,7 @@ rm -rf $RW $STAGE
 # source tarball: what the formula builds, and what Linux users build from
 SRC=$OUT/caffai-$VER.tar.gz
 COPYFILE_DISABLE=1 tar -czf $SRC --exclude target --exclude .DS_Store -s ",^,caffai-$VER/," \
-  core app assets Info.plist build.sh release.sh LICENSE README.md
+  core app assets tests Info.plist build.sh release.sh LICENSE README.md
 
 # the tap: set version and checksums in place
 DSHA=$(shasum -a 256 $DMG | cut -d' ' -f1) SSHA=$(shasum -a 256 $SRC | cut -d' ' -f1)

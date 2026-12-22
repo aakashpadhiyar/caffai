@@ -1,8 +1,10 @@
 //! One live keep-awake session, owned by `caffai serve`. tick() runs once a second on the server's thread.
 use crate::duration::{parse_duration, UntilSpec};
 use crate::focus::{self, FocusRun};
+use crate::lid::{self, HelperState};
 use crate::proto::{describe, until_text, Req, Resp, SessionSpec, Status};
-use crate::sys::{self, dimmer, thermal_name, Awake, Hold};
+use crate::safety::{self, Inputs, Limits, MAX_TTL};
+use crate::sys::{self, dimmer, Awake, Hold};
 use crate::util::{log_event, now, Config, Res, MACHINE};
 use std::collections::HashMap;
 use std::time::Instant;
@@ -13,6 +15,7 @@ pub struct Engine {
     since: Option<i64>,
     last_end: Option<String>,
     signals: HashMap<String, i64>, // name → expiry
+    off: std::collections::HashSet<String>, // signals turned off on purpose (a Stop hook), as opposed to lapsed
     pub focus: FocusRun,
     holds: Vec<Awake>,
     lid_held: bool,
@@ -24,7 +27,17 @@ pub struct Engine {
     file_size: Option<u64>,
     file_since: i64,
     warned_hot: bool,
+    by: String,
+    lid_since: Option<i64>,
+    lid_checked: bool,
+    warning: Option<String>,
+    limits: Limits,
+    /// Readings from the last safety check, so `status` (polled every second) doesn't query hardware each time.
+    seen: Option<Inputs>,
 }
+
+/// How often the safety rules run, in ticks (seconds). CAFFAI_CHECK_EVERY=1 lets tests finish quickly.
+fn check_every() -> u64 { std::env::var("CAFFAI_CHECK_EVERY").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(5) }
 
 impl Engine {
     pub fn active(&self) -> bool { self.spec.is_some() }
@@ -36,12 +49,10 @@ impl Engine {
             let p = s.until.pid.unwrap_or(0);
             if p <= 0 || unsafe { libc::kill(p, 0) } != 0 { return Err(format!("no process with pid {p}")) }
         }
-        let floor = s.floor.unwrap_or_else(|| Config::load().floor);
-        if let Some((pct, false)) = sys::power() {
-            if floor > 0 && pct < floor { return Err(format!("battery is at {pct}%, below the {floor}% floor. Plug in, or lower it with --floor")) }
-        }
-        if s.hot == "end" && sys::heat() >= 2 {
-            return Err(format!("the {MACHINE} is running hot ({}). Let it cool first", thermal_name(sys::heat())));
+        self.limits = Limits::load();
+        let now_in = Self::readings(&s, &self.limits, 0);
+        if let Some(why) = safety::verdict(&self.limits, &now_in, MACHINE) {
+            return Err(format!("not starting: {why}. Plug in or let it cool first, or lower the limit with --floor"));
         }
         let label = s.profile.clone().unwrap_or_else(|| by.to_string());
         let mut holds = vec![Awake::new(Hold::System, &format!("caffai: {label}"))?];
@@ -50,6 +61,11 @@ impl Engine {
         self.end_session();
         self.holds = holds;
         self.lid_held = s.lid;
+        self.by = by.to_string();
+        self.lid_since = s.lid.then(now);
+        self.lid_checked = false;
+        self.warning = if s.lid { Self::helper_warning() } else { None };
+        self.seen = Some(now_in);
         self.signal_seen = s.until.kind == "signal" && self.signals.get(s.until.name.as_deref().unwrap_or("")).is_some_and(|t| *t > now());
         self.spec = Some(s);
         self.since = Some(now());
@@ -65,6 +81,71 @@ impl Engine {
         Ok(())
     }
 
+    /// Inputs for the safety rules, read from the hardware now.
+    fn readings(s: &SessionSpec, l: &Limits, lid_secs: i64) -> Inputs {
+        Inputs {
+            lid_session: s.lid,
+            lid_closed: s.lid && sys::lid_closed(),
+            battery: sys::power(),
+            heat: sys::heat(),
+            temp: if s.lid && l.max_temp > 0.0 { sys::temp_c() } else { None },
+            lid_secs,
+            floor: s.floor.unwrap_or_else(|| Config::load().floor),
+            hot_end: s.hot == "end",
+        }
+    }
+
+    fn helper_warning() -> Option<String> {
+        match lid::state() {
+            HelperState::Ready => None,
+            st => Some(format!("closed-lid mode won't work yet: {}", st.describe())),
+        }
+    }
+
+    /// Change what a running session holds (display, lid, Focus Run) without touching when it ends:
+    /// the menu's toggles use this, so flipping one can't turn "until the signal lapses" into "forever".
+    pub fn update(&mut self, n: SessionSpec) -> Res<()> {
+        let Some(cur) = self.spec.clone() else { return Err("nothing is running".into()) };
+        let mut s = cur.clone();
+        // "quiet" means nothing without kept apps: when the last one goes, the session carries on until stopped
+        if s.until.kind == "quiet" && n.keep.is_empty() { s.until = UntilSpec::default() }
+        s.display_awake = n.display_awake;
+        s.lid = n.lid;
+        s.keep = n.keep;
+        s.others = n.others;
+        s.pause = n.pause;
+        // closing the lid on the session is the one change the start-time safety rules should still gate
+        if s.lid && !cur.lid {
+            let l = Limits::load();
+            if let Some(why) = safety::verdict(&l, &Self::readings(&s, &l, 0), MACHINE) { return Err(format!("not turning on the lid: {why}")) }
+        }
+        let label = s.profile.clone().unwrap_or_else(|| self.by.clone());
+        // new holds first, so there is no moment without one
+        let mut holds = vec![Awake::new(Hold::System, &format!("caffai: {label}"))?];
+        if s.display_awake { holds.push(Awake::new(Hold::Display, &format!("caffai: {label}"))?) }
+        if s.lid { holds.push(Awake::new(Hold::Lid, &format!("caffai: lid closed ({label})"))?) }
+        self.holds = holds;
+        if s.lid && !cur.lid {
+            self.lid_since = Some(now());
+            self.lid_checked = false;
+            self.warning = Self::helper_warning();
+        }
+        if !s.lid { dimmer::restore(); self.lid_since = None; self.warning = None }
+        self.lid_held = s.lid;
+        if (&s.keep, &s.others, &s.pause) != (&cur.keep, &cur.others, &cur.pause) { self.focus.restore_all() }
+        self.spec = Some(s);
+        log_event("update", &describe(&self.status()).join(" | "));
+        self.heavy_tick();
+        Ok(())
+    }
+
+    /// A stop the user didn't ask for: say so on screen, not only in the log.
+    fn stop_unasked(&mut self, reason: &str) {
+        self.stop(reason);
+        log_event("safety", reason);
+        sys::notify(&format!("Your {MACHINE} will sleep normally again: {reason}"));
+    }
+
     pub fn stop(&mut self, reason: &str) {
         if self.spec.is_none() { return }
         self.end_session();
@@ -75,6 +156,9 @@ impl Engine {
     fn end_session(&mut self) {
         self.holds.clear();
         self.lid_held = false;
+        self.lid_since = None;
+        self.warning = None;
+        self.seen = None;
         dimmer::restore();
         self.focus.restore_all();
         self.spec = None;
@@ -82,7 +166,7 @@ impl Engine {
     }
 
     pub fn signal(&mut self, name: &str, on: bool, ttl: i64) {
-        if on { self.signals.insert(name.into(), now() + ttl); } else { self.signals.remove(name); }
+        if on { self.signals.insert(name.into(), now() + ttl); self.off.remove(name); } else { self.signals.remove(name); self.off.insert(name.into()); }
     }
 
     pub fn status(&self) -> Status {
@@ -95,12 +179,26 @@ impl Engine {
             since: self.since,
             lid_held: self.lid_held,
             helper: sys::lid_ready(),
+            helper_state: lid::state().key().into(),
+            warning: self.warning.clone(),
+            safety: self.safety_lines(),
+            by: self.by.clone(),
             slowed: self.focus.slowed_apps(),
             paused: self.focus.paused_apps(),
             states: self.focus.states(),
             signals,
             last_end: self.last_end.clone(),
         }
+    }
+
+    fn safety_lines(&self) -> Vec<String> {
+        let (Some(s), Some(i)) = (&self.spec, &self.seen) else { return vec![] };
+        let lease = (s.until.kind == "signal").then(|| {
+            let name = s.until.name.clone().unwrap_or_default();
+            let left = self.signals.get(&name).map(|t| *t - now()).unwrap_or(0).max(0);
+            (name, left)
+        });
+        safety::lines(&self.limits, i, lease.as_ref().map(|(n, l)| (n.as_str(), *l)), MACHINE)
     }
 
     pub fn handle(&mut self, r: &Req) -> Resp {
@@ -112,7 +210,14 @@ impl Engine {
                 if let Some(d) = &r.dur {
                     match parse_duration(d, now()) { Some((u, _)) => s.until = u, None => return Resp { msg: format!("can't read '{d}' as a duration"), ..Default::default() } }
                 }
-                match self.start(s, "menu bar") {
+                match self.start(s, r.by.as_deref().unwrap_or("menu bar")) {
+                    Ok(()) => ok(self, describe(&self.status()).join("\n")),
+                    Err(e) => Resp { msg: e, ..Default::default() },
+                }
+            }
+            "update" => {
+                let Some(s) = r.spec.clone() else { return Resp { msg: "missing session".into(), ..Default::default() } };
+                match self.update(s) {
                     Ok(()) => ok(self, describe(&self.status()).join("\n")),
                     Err(e) => Resp { msg: e, ..Default::default() },
                 }
@@ -125,7 +230,16 @@ impl Engine {
             "signal" => {
                 let Some(name) = r.name.clone() else { return Resp { msg: "missing signal name".into(), ..Default::default() } };
                 let on = r.on.unwrap_or(true);
-                self.signal(&name, on, r.ttl.unwrap_or(120));
+                let ttl = r.ttl.unwrap_or(120);
+                if on {
+                    if !(1..=MAX_TTL).contains(&ttl) {
+                        return Resp { msg: format!("--ttl must be between 1 second and 1h (got {ttl}s). A hook should send the signal again before it runs out"), ..Default::default() };
+                    }
+                    if !Limits::load().allows_signal(&name) {
+                        return Resp { msg: format!("signal '{name}' isn't on the allow-list in ~/.config/caffai/config.toml"), ..Default::default() };
+                    }
+                }
+                self.signal(&name, on, ttl);
                 if on && !self.active() {
                     // a hook fired with nothing running: use the caller's profile of that name, ending when the signal lapses
                     let mut s = r.spec.clone().unwrap_or_default();
@@ -142,7 +256,17 @@ impl Engine {
         self.n += 1;
         let Some(s) = self.spec.clone() else { return };
         let t = now();
-        if s.lid { dimmer::follow(sys::clamshell_closed()) }
+        if s.lid { dimmer::follow(sys::clamshell_closed()) } // the real lid: a test's fake lid never touches the real brightness
+        if s.lid && !self.lid_checked && self.lid_since.is_some_and(|l| t - l >= 5) {
+            // the helper was supposed to switch sleep off by now. If pmset says it didn't, tell the user while they can still act.
+            self.lid_checked = true;
+            if lid::state() == HelperState::Ready && sys::sleep_off() == Some(false) {
+                let w = "the lid helper didn't respond: sleep is not disabled, so the Mac may sleep when the lid closes. Try: caffai lid install";
+                self.warning = Some(w.into());
+                log_event("warn", w);
+                sys::notify(w);
+            }
+        }
         if !self.focus.ledger.is_empty() { self.focus.thaw_frontmost() }
 
         match s.until.kind.as_str() {
@@ -158,22 +282,20 @@ impl Engine {
                 if self.signals.get(&name).is_some_and(|x| *x > t) { self.signal_seen = true }
                 else if self.signal_seen || t - self.since.unwrap_or(t) > 120 {
                     // never seen within 2 minutes counts as lapsed too: a missing hook shouldn't keep the computer awake forever
-                    return self.stop(&format!("signal '{name}' lapsed"));
+                    // a Stop hook ending the signal is the normal way out; only a lapse is news
+                    return if self.off.contains(&name) { self.stop(&format!("signal '{name}' ended")) } else { self.stop_unasked(&format!("signal '{name}' lapsed")) };
                 }
             }
             _ => {}
         }
 
-        if self.n % 5 == 0 {
-            if let Some((pct, false)) = sys::power() {
-                let floor = s.floor.unwrap_or_else(|| Config::load().floor);
-                if floor > 0 && pct < floor { return self.stop(&format!("battery {pct}% is below the {floor}% floor")) }
-            }
-            let heat = sys::heat();
-            if heat >= 2 {
-                if s.hot == "end" { return self.stop(&format!("the {MACHINE} is running hot ({})", thermal_name(heat))) }
-                if !self.warned_hot { self.warned_hot = true; log_event("warn", "thermal state serious") }
-            }
+        if self.n % check_every() == 0 {
+            self.limits = Limits::load();
+            let secs = self.lid_since.map(|l| t - l).unwrap_or(0);
+            let i = Self::readings(&s, &self.limits, secs);
+            self.seen = Some(i.clone());
+            if let Some(why) = safety::verdict(&self.limits, &i, MACHINE) { return self.stop_unasked(&why) }
+            if i.heat >= 2 && !self.warned_hot { self.warned_hot = true; log_event("warn", "thermal state serious") } // hot = warn
         }
         if s.until.kind == "file" && self.n % 10 == 0 {
             let path = s.until.name.clone().unwrap_or_default();
@@ -221,5 +343,29 @@ impl Engine {
                 self.stop(&format!("kept apps quiet for {mins} min"))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signal_lifetimes_are_bounded() {
+        let mut e = Engine::default();
+        for ttl in [0, -5, MAX_TTL + 1, 9999 * 3600] {
+            let r = e.handle(&Req { name: Some("agent".into()), on: Some(true), ttl: Some(ttl), ..Req::cmd("signal") });
+            assert!(!r.ok && r.msg.contains("--ttl must be between"), "ttl {ttl}: {}", r.msg);
+        }
+        assert!(!e.active() && !e.live_signals(), "a refused signal starts and records nothing");
+        let r = e.handle(&Req { name: Some("agent".into()), on: Some(false), ..Req::cmd("signal") });
+        assert!(r.ok, "turning a signal off is always allowed");
+    }
+
+    #[test]
+    fn update_needs_a_session() {
+        let mut e = Engine::default();
+        let r = e.handle(&Req { spec: Some(SessionSpec::default()), ..Req::cmd("update") });
+        assert!(!r.ok && r.msg == "nothing is running");
     }
 }

@@ -100,7 +100,7 @@ function initReplica() {
   tick(); setInterval(tick, 15000);
 }
 
-/* ---- terminal examples: real output of caffai 0.1.0 ---- */
+/* ---- terminal examples: real output of caffai 0.1.1 ---- */
 function at(min) { return hhmm(new Date(Date.now() + min * 60000)); }
 const SCRIPTS = [
   () => [
@@ -111,14 +111,16 @@ const SCRIPTS = [
   ],
   () => [
     ["caffai run -- cargo build --release", ["awake while cargo runs · pid 48213",
-      "   Compiling caffai v0.1.0 (/Users/you/code/caffai/core)", "    Finished `release` profile [optimized] target(s) in 41.07s",
+      "   Compiling caffai v0.1.1 (/Users/you/code/caffai/core)", "    Finished `release` profile [optimized] target(s) in 41.07s",
       "done · back to normal sleep"]],
     ["caffai watch file ~/Downloads/macOS.ipsw", ["awake · while macOS.ipsw is growing"]],
   ],
   () => [
     ["caffai why", ["these are keeping the Mac awake:", '  caffai holds the system awake · "caffai"', '  caffai holds the display awake · "caffai display"']],
-    ["caffai doctor", ["caffai 0.1.0 · developer Aakash Padhiyar", "background process: running",
-      "session: awake · until you stop it", "ledger: 0 processes slowed or paused", "lid: ready", "battery: 84% on battery · floor 20%"]],
+    ["caffai doctor", ["caffai 0.1.1 · developer Aakash Padhiyar", "background process: running",
+      "session: awake · until you stop it", "ledger: 0 processes slowed or paused", "lid: ready",
+      "limits: closed lid ends above 45°C battery temperature, after 4h 0m, below 30% battery or at thermal \"fair\"; signals any name",
+      "battery: 84% on battery · floor 20%"]],
   ],
 ];
 let runId = 0;

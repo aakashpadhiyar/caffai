@@ -6,7 +6,7 @@ import Darwin
 enum Dev {
     static let name = "Aakash Padhiyar"
     static let website = URL(string: "https://aakashpadhiyar.github.io/")!
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1"
 }
 
 struct CaffaiError: Error, CustomStringConvertible {
@@ -28,7 +28,7 @@ enum Paths {
     static var cli: String { Bundle.main.resourceURL!.appendingPathComponent("bin/caffai").path }
 }
 
-struct Draft: Codable {
+struct Draft: Codable, Equatable {
     var dur = "forever"
     var displayAwake = false
     var lid = false
@@ -115,10 +115,14 @@ struct Status: Codable, Equatable {
     var lastEnd: String?
     var states: [String: String]? = [:]     // app → slow | freeze
     var untilText: String? = ""
+    var helperState: String? = ""           // ready | missing | untrusted | stopped (lid helper vs this copy of caffai)
+    var warning: String?
+    var safety: [String]? = []              // battery floor, thermal level, lease, lid cap, in words
+    var by: String? = ""                    // "menu bar", "terminal", "signal agent"
 }
 
 struct Req: Codable {
-    var cmd: String
+    var cmd: String      // status | start | update | stop
     var spec: SessionSpec?
     var dur: String?
 }
@@ -129,8 +133,9 @@ struct Resp: Codable {
     var status: Status?
 }
 
-private let enc: JSONEncoder = { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }()
-private let dec: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
+// A new coder per call: sendReq runs on a background thread as well as the main one.
+private func makeEncoder() -> JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }
+private func makeDecoder() -> JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
 
 // MARK: unix socket, one JSON line each way
 
@@ -148,7 +153,8 @@ func sendReq(_ r: Req) -> Resp? {
     guard ok == 0 else { return nil }
     var tv = timeval(tv_sec: 5, tv_usec: 0)
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-    guard var line = try? enc.encode(r) else { return nil }
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    guard var line = try? makeEncoder().encode(r) else { return nil }
     line.append(10)
     _ = line.withUnsafeBytes { write(fd, $0.baseAddress, line.count) }
     var out = Data(), buf = [UInt8](repeating: 0, count: 4096)
@@ -157,7 +163,7 @@ func sendReq(_ r: Req) -> Resp? {
         if n <= 0 { break }
         out.append(contentsOf: buf.prefix(n))
     }
-    return try? dec.decode(Resp.self, from: out)
+    return try? makeDecoder().decode(Resp.self, from: out)
 }
 
 /// Like sendReq, but starts the bundled core first if it isn't running.
@@ -191,3 +197,9 @@ func norm(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isN
 let appRoots: [String] = ProcessInfo.processInfo.environment["CAFFAI_APP_ROOTS"].map { $0.split(separator: ":").map(String.init) }
     ?? ["/Applications/", "/System/Applications/", NSHomeDirectory() + "/Applications/"]
 let protectedApps: Set<String> = ["finder", "dock", "systemuiserver", "loginwindow", "controlcenter", "notificationcenter", "caffai", "caffaiapp"]
+
+enum RunLocation {
+    static func isTemporary(path: String, onReadOnlyVolume: Bool, home: String = NSHomeDirectory()) -> Bool {
+        path.contains("/AppTranslocation/") || path.hasPrefix(home + "/Downloads/") || (path.hasPrefix("/Volumes/") && onReadOnlyVolume)
+    }
+}

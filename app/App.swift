@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.model.refresh(apps: self?.popover.isShown == true) }
         model.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.fit(); self?.updateIconIfNeeded() } }.store(in: &bag)
         NSApp.mainMenu = NSMenu()
+        DispatchQueue.main.async { self.warnIfTemporary() }
     }
 
     var bag = Set<AnyCancellable>()
@@ -90,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         if popover.isShown { popover.performClose(nil); return }
-        model.refresh()
+        model.refresh(sync: true)
         host.view.layoutSubtreeIfNeeded()
         popover.contentSize = host.sizeThatFits(in: NSSize(width: 340, height: 1000))
         popover.show(relativeTo: item.button!.bounds, of: item.button!, preferredEdge: .minY)
@@ -115,7 +116,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    private var keepSession = false
+
+    /// A session started from the terminal or a hook isn't the menu's to end without asking.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model.startedElsewhere else { return .terminateNow }
+        let a = NSAlert()
+        a.messageText = "A session is still running"
+        a.informativeText = "\(model.st.by ?? "Something outside the menu") started a session that keeps your Mac awake (\(model.st.untilText ?? "")). Quit the menu app and leave it running, or end it?"
+        a.addButton(withTitle: "Leave it running")
+        a.addButton(withTitle: "End it and quit")
+        a.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        switch a.runModal() {
+        case .alertFirstButtonReturn: keepSession = true; return .terminateNow
+        case .alertSecondButtonReturn: return .terminateNow
+        default: return .terminateCancel
+        }
+    }
+
     func applicationWillTerminate(_ n: Notification) {
-        _ = sendReq(Req(cmd: "stop"))      // quitting caffai means back to normal sleep; the core restores any slowed apps
+        if !keepSession { _ = sendReq(Req(cmd: "stop")) }      // quitting caffai means back to normal sleep; the core restores any slowed apps
+    }
+
+    /// Opened from a disk image or Downloads: the lid helper would trust a path that goes away.
+    private func warnIfTemporary() {
+        let path = Bundle.main.bundlePath
+        let readOnly = (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) ?? false
+        guard RunLocation.isTemporary(path: path, onReadOnlyVolume: readOnly) else { return }
+        let a = NSAlert()
+        a.messageText = "Move caffai to Applications"
+        a.informativeText = "caffai is running from a disk image or the Downloads folder. Drag it into the Applications folder and open it from there, so closed-lid mode and open at login keep working."
+        a.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        a.runModal()
     }
 }

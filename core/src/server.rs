@@ -5,7 +5,7 @@ use crate::proto::{Req, Resp};
 use crate::util::sock_path;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,23 @@ static STOP: AtomicBool = AtomicBool::new(false);
 extern "C" fn on_signal(_: libc::c_int) { STOP.store(true, Ordering::SeqCst) }
 
 type Job = (Req, mpsc::Sender<Resp>);
+static CLIENTS: AtomicUsize = AtomicUsize::new(0);
+
+/// Reads one request line (a client has half a second to send it) and answers it.
+fn talk(mut c: UnixStream, tx: mpsc::Sender<Job>) {
+    let _ = c.set_read_timeout(Some(Duration::from_millis(500)));
+    let mut line = String::new();
+    if BufReader::new(&c).read_line(&mut line).is_err() || line.is_empty() { return }
+    let resp = match serde_json::from_str::<Req>(&line) {
+        Ok(req) => {
+            let (rtx, rrx) = mpsc::channel();
+            if tx.send((req, rtx)).is_err() { return }
+            rrx.recv_timeout(Duration::from_secs(5)).unwrap_or_default()
+        }
+        Err(e) => Resp { msg: format!("bad request: {e}"), ..Default::default() },
+    };
+    if let Ok(mut out) = serde_json::to_vec(&resp) { out.push(b'\n'); let _ = c.write_all(&out); }
+}
 
 /// Runs until told to quit, signalled, or idle (nothing on, no live signals) for a minute.
 pub fn serve() {
@@ -45,19 +62,11 @@ pub fn serve() {
     let (tx, rx) = mpsc::channel::<Job>();
     std::thread::spawn(move || {
         for conn in listener.incoming() {
-            let Ok(mut c) = conn else { continue };
-            let _ = c.set_read_timeout(Some(Duration::from_secs(3)));
-            let mut line = String::new();
-            if BufReader::new(&c).read_line(&mut line).is_err() { continue }
-            let resp = match serde_json::from_str::<Req>(&line) {
-                Ok(req) => {
-                    let (rtx, rrx) = mpsc::channel();
-                    if tx.send((req, rtx)).is_err() { return }
-                    rrx.recv_timeout(Duration::from_secs(5)).unwrap_or_default()
-                }
-                Err(e) => Resp { msg: format!("bad request: {e}"), ..Default::default() },
-            };
-            if let Ok(mut out) = serde_json::to_vec(&resp) { out.push(b'\n'); let _ = c.write_all(&out); }
+            let Ok(c) = conn else { continue };
+            // one thread per client, so a client that connects and says nothing can't hold up the others
+            if CLIENTS.fetch_add(1, Ordering::SeqCst) >= 64 { CLIENTS.fetch_sub(1, Ordering::SeqCst); continue }
+            let tx = tx.clone();
+            std::thread::spawn(move || { talk(c, tx); CLIENTS.fetch_sub(1, Ordering::SeqCst); });
         }
     });
 

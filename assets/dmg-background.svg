@@ -1,11 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <!-- Disk image window, 640 x 400. Finder puts caffai.app at (170, 210) and Applications at (470, 210), 112 pt icons.
+       Keep x 110-230 and 410-530, y 150-295 clear for the icons and their names. VERSION is filled in by release.sh. -->
+  <defs>
+    <!-- ruled lines, like a terminal's rows or a notebook page -->
+    <pattern id="rows" width="640" height="16" patternUnits="userSpaceOnUse">
+      <path d="M0 15.5 H640" stroke="#E6DCCB" stroke-width="1"/>
+    </pattern>
+  </defs>
+
   <rect width="640" height="400" fill="#F6EFE4"/>
-  <text x="320" y="62" text-anchor="middle" font-family="-apple-system, Helvetica Neue, sans-serif" font-size="22" font-weight="600" fill="#1D1410">Install caffai</text>
-  <text x="320" y="90" text-anchor="middle" font-family="-apple-system, Helvetica Neue, sans-serif" font-size="14" fill="#6B5F57">Drag caffai to the Applications folder.</text>
-  <!-- the logo's prompt (chevron and cursor) points from the app (x=170) to Applications (x=470), y=210 -->
-  <path d="M262 210h66" stroke="#D9CBB4" stroke-width="4" stroke-linecap="round" stroke-dasharray="2 11"/>
-  <path d="M344 190l22 20-22 20" fill="none" stroke="#FF5A36" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="372" y="222" width="18" height="9" rx="2" fill="#FF5A36"/>
-  <text x="320" y="330" text-anchor="middle" font-family="-apple-system, Helvetica Neue, sans-serif" font-size="12" fill="#6B5F57">For the terminal command: caffai → Settings → CLI → Install command</text>
-  <text x="320" y="370" text-anchor="middle" font-family="-apple-system, Helvetica Neue, sans-serif" font-size="11" fill="#9A8C80">© 2026 Aakash Padhiyar · aakashpadhiyar.github.io</text>
+  <rect x="0" y="120" width="640" height="200" fill="url(#rows)"/>
+  <path d="M0 120 H640 M0 320 H640" stroke="#D9CBB4" stroke-width="1"/>
+  <!-- left margin rule -->
+  <path d="M28 120 V320" stroke="#FF5A36" stroke-opacity=".35" stroke-width="1"/>
+
+  <!-- heading -->
+  <text x="40" y="50" font-family="Menlo, monospace" font-size="10" letter-spacing="1.6" fill="#8A7B6D">CAFFAI VERSION · KEEP-AWAKE FOR THE MENU BAR AND TERMINAL</text>
+  <text x="40" y="80" font-family="Helvetica Neue, Helvetica, sans-serif" font-size="22" font-weight="600" fill="#1D1410">Drag caffai into Applications</text>
+  <text x="40" y="102" font-family="Helvetica Neue, Helvetica, sans-serif" font-size="13" fill="#6B5F57">Then open it from there. For the terminal command: Settings → CLI.</text>
+
+  <!-- the logo's prompt: a typed line from the app to Applications, chevron and cursor -->
+  <text x="252" y="214" font-family="Menlo, monospace" font-size="11" fill="#A89584">$ caffai on</text>
+  <path d="M252 222 H340" stroke="#D9CBB4" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 7"/>
+  <path d="M350 196 l18 16 -18 16" fill="none" stroke="#FF5A36" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="374" y="222" width="16" height="8" rx="1.5" fill="#FF5A36"/>
+
+  <!-- credit -->
+  <path d="M40 346 H600" stroke="#DED2BF" stroke-width="1"/>
+  <text x="40" y="370" font-family="Helvetica Neue, Helvetica, sans-serif" font-size="12" font-weight="500" fill="#2E241D">Designed and built by Aakash Padhiyar</text>
+  <text x="600" y="370" text-anchor="end" font-family="Menlo, monospace" font-size="10.5" fill="#8A7B6D">aakashpadhiyar.github.io</text>
 </svg>

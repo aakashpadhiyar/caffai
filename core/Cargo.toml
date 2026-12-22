@@ -1,6 +1,6 @@
 [package]
 name = "caffai"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Keep your computer awake from the terminal. Core of the caffai menu bar app."
 authors = ["Aakash Padhiyar"]

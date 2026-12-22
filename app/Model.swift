@@ -17,9 +17,13 @@ final class Model: ObservableObject {
     @Published var draft: Draft {
         didSet {
             var c = Config.load(); c.draft = draft; c.save()
-            if st.on { startNow() }          // a change while awake replaces the running session
+            guard st.on, draft != oldValue else { return }
+            // Choosing a new duration replaces the session. Any other change (display, lid, Focus Run) edits it in place,
+            // so flipping a toggle can't turn "until the signal lapses" or "2h" into "forever".
+            if draft.dur != oldValue.dur { startNow() } else { updateNow() }
         }
     }
+    private var inFlight = false
     private var icons: [String: NSImage] = [:]
 
     init() {
@@ -29,8 +33,23 @@ final class Model: ObservableObject {
 
     /// Called every second by the app delegate; the app list only while the menu is open. Publishes only changes,
     /// so an idle menu bar app doesn't re-render every second.
-    func refresh(apps withApps: Bool = true) {
-        let new = sendReq(Req(cmd: "status"))?.status ?? Status(helper: FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/io.github.aakashpadhiyar.caffai.lid.plist"))
+    /// The socket call happens off the main thread, so a stuck core can never freeze the menu. `sync` is for the moment
+    /// the popover opens, when it needs fresh numbers before it is sized.
+    func refresh(apps withApps: Bool = true, sync: Bool = false) {
+        if sync { apply(Model.fetch(), withApps); return }
+        guard !inFlight else { return }
+        inFlight = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let new = Model.fetch()
+            DispatchQueue.main.async { self?.inFlight = false; self?.apply(new, withApps) }
+        }
+    }
+
+    private static func fetch() -> Status {
+        sendReq(Req(cmd: "status"))?.status ?? Status(helper: FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/io.github.aakashpadhiyar.caffai.lid.plist"))
+    }
+
+    private func apply(_ new: Status, _ withApps: Bool) {
         if new != st { st = new }
         if withApps { let a = runningApps(); if a.map({ "\($0.name)\($0.state)" }) != apps.map({ "\($0.name)\($0.state)" }) { apps = a } }
     }
@@ -50,12 +69,35 @@ final class Model: ObservableObject {
     func startNow() {
         let r = call(Req(cmd: "start", spec: spec(), dur: dur))
         error = r == nil ? "couldn't start the caffai background process" : (r!.ok ? nil : r!.msg)
-        refresh()
+        refresh(sync: true)
     }
+
+    /// Edit the running session (display, lid, Focus Run) without touching when it ends.
+    func updateNow() {
+        let r = call(Req(cmd: "update", spec: spec()))
+        // "nothing is running": the session ended a moment before the toggle, so there is nothing to edit. Not an error.
+        error = r == nil ? "couldn't reach the caffai background process" : (r!.ok || r!.msg == "nothing is running" ? nil : r!.msg)
+        refresh(sync: true)
+    }
+
+    /// A session someone else started (a terminal command or a hook), which quitting the app would end.
+    var startedElsewhere: Bool { st.on && !(st.by ?? "").isEmpty && st.by != "menu bar" }
+
+    /// What to tell the user about the lid helper, from the core's own check of this copy of caffai.
+    var helperText: String {
+        switch st.helperState ?? "" {
+        case "ready": return "Ready"
+        case "untrusted": return "Installed, but it doesn't trust this copy of caffai. Reinstall it."
+        case "stopped": return "Installed but not running. Reinstall it."
+        case "missing": return "Not installed"
+        default: return st.helper ? "Installed" : "Not installed"
+        }
+    }
+    var helperOK: Bool { (st.helperState ?? "").isEmpty ? st.helper : st.helperState == "ready" }
 
     func toggle() {
         if st.on { _ = sendReq(Req(cmd: "stop")); error = nil } else { startNow() }
-        refresh()
+        refresh(sync: true)
     }
 
     func setFocus(_ on: Bool) {
