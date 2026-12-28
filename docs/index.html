@@ -23,7 +23,7 @@
 <div class="hot" id="top">
   <header class="wrap nav">
     <a class="brand" href="#top"><img src="assets/icon.svg" alt="" width="38" height="38">caffai</a>
-    <nav aria-label="Main"><a href="#ways">Commands</a><a href="#focus">Focus Run</a><a href="#lid">Lid closed</a><a href="#install">Install</a><a href="https://github.com/aakashpadhiyar/caffai">Source code</a></nav>
+    <nav aria-label="Main"><a href="#ways">Commands</a><a href="#agents">Agents</a><a href="#focus">Focus Run</a><a href="#lid">Lid closed</a><a href="#install">Install</a><a href="https://github.com/aakashpadhiyar/caffai">Source code</a></nav>
   </header>
   <div class="wrap intro">
     <h1>Keeps your Mac awake until the work is done.</h1>
@@ -62,6 +62,7 @@
     <div class="pop" id="pop">
       <div class="p-head"><svg viewBox="0 0 20 20" class="cup big" aria-hidden="true"></svg><div><b id="pTitle"></b><small id="pSub"></small></div><button class="sw" role="switch" aria-label="Keep awake" data-k="on"></button></div>
       <div class="chips" role="group" aria-label="Duration"><button data-d="forever" aria-label="No end">∞</button><button data-d="30m">30m</button><button data-d="1h">1h</button><button data-d="2h">2h</button><button data-d="4h">4h</button><button data-d="quiet">quiet</button></div>
+      <div class="p-card">
       <div class="p-row">Keep display on<button class="sw" role="switch" aria-label="Keep display on" data-k="display"></button></div>
       <div class="p-row">Run with lid closed<button class="sw" role="switch" aria-label="Run with lid closed" data-k="lid"></button></div>
       <div class="p-row">Focus Run<button class="sw" role="switch" aria-label="Focus Run" data-k="focus"></button></div>
@@ -70,6 +71,8 @@
         <p class="p-note" id="pNote"></p>
         <ul class="apps" id="pApps"></ul>
       </div>
+      </div>
+      <table class="p-card p-agents"><thead><tr><th scope="col">Agents</th><th scope="col">5h left</th><th scope="col">week left</th></tr></thead><tbody id="pAgents"></tbody></table>
     </div>
   </div>
   <div class="term">

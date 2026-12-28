@@ -37,6 +37,7 @@ play("A build");
 
 /* ---- one session, same rules as the app (Views.swift / Model.swift) ---- */
 const st = { on: true, dur: "1h", display: true, lid: false, focus: false, others: "slow", keep: new Set(["Terminal"]), started: Date.now() };
+const AGENTS = [["Claude Code", 72, 41], ["Codex", 35, 80]]; // sample figures
 const APPS = ["Terminal", "Xcode", "Mail", "Music", "Photos"];
 const MINUTES = { "30m": 30, "1h": 60, "90m": 90, "2h": 120, "4h": 240 };
 const pad = (n) => String(n).padStart(2, "0");
@@ -108,6 +109,8 @@ $("#cmds").innerHTML = Object.keys(COMMANDS).map((c) => `<button type="button">$
 $("#cmds").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { print(b.textContent, COMMANDS[b.textContent]()); render(); } });
 
 $("#pApps").innerHTML = APPS.map((n) => `<li><span>${n}<small></small></span><button type="button" data-app="${n}" aria-label="Keep ${n}"></button></li>`).join("");
+$("#pAgents").innerHTML = AGENTS.map(([n, ...left]) => `<tr><th scope="row"><button type="button" data-agent aria-pressed="false" aria-label="Working on ${n}"><i></i>${n}</button></th>${left.map((v) => `<td>${v}%<meter max="100" value="${v}" aria-hidden="true"></meter></td>`).join("")}</tr>`).join("");
+$("#pAgents").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); e.stopPropagation(); } });
 $("#pop").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
