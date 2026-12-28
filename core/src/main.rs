@@ -15,13 +15,13 @@ fn die(msg: &str, code: i32) -> ! {
     exit(code)
 }
 
-const BOOL_FLAGS: [&str; 7] = ["lid", "json", "no-fallback", "quiet", "q", "help", "due"];
+const BOOL_FLAGS: [&str; 8] = ["lid", "json", "no-fallback", "quiet", "q", "help", "due", "hook"];
 
 // The flags each command accepts: one table for parsing and for shell completions.
 const COMMON: &[&str] = &["keep", "pause", "others", "display", "lid", "floor", "no-fallback"];
 const ON_FLAGS: &[&str] = &["keep", "pause", "others", "display", "lid", "floor", "no-fallback", "profile"];
 const FOCUS_FLAGS: &[&str] = &["keep", "pause", "others", "display", "lid", "floor", "no-fallback", "for"];
-const SIGNAL_FLAGS: &[&str] = &["ttl", "quiet", "q", "no-fallback"];
+const SIGNAL_FLAGS: &[&str] = &["ttl", "hook", "quiet", "q", "no-fallback"];
 const STATUS_FLAGS: &[&str] = &["json", "quiet", "q"];
 const LOG_FLAGS: &[&str] = &["since", "json"];
 const HOOKS_FLAGS: &[&str] = &["wait"];
@@ -273,15 +273,24 @@ fn cmd_lid(a: &[String]) {
     }
 }
 
+/// The session id in the JSON that Claude Code gives its hooks on stdin.
+fn hook_session() -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Hook { session_id: String }
+    if std::io::IsTerminal::is_terminal(&std::io::stdin()) { return None } // typed by hand: nothing to wait for
+    serde_json::from_reader::<_, Hook>(std::io::stdin().lock()).ok().map(|h| h.session_id)
+}
+
 fn cmd_signal(a: &[String]) {
     let (pos, f) = parse_args(a, SIGNAL_FLAGS);
-    let Some(name) = pos.first().cloned() else { die("usage: caffai signal <name> [on|off] [--ttl 2m]", 2) };
+    let Some(name) = pos.first().cloned() else { die("usage: caffai signal <name> [on|off] [--ttl 2m] [--hook]", 2) };
     let on = pos.get(1).is_none_or(|x| x != "off");
     let ttl = match f.get("ttl") { Some(t) => parse_seconds(t).filter(|s| *s > 0).unwrap_or_else(|| die("--ttl like 90s or 3m", 2)), None => 120 };
     // the caller's profile of that name (resolved here, in the caller's folder), used if this starts a session
     let p = Profiles::load(&std::env::current_dir().unwrap_or_default());
     let spec = p.tables.contains_key(&name).then(|| p.spec(&name).ok()).flatten();
-    let r = call(&Req { spec, name: Some(name), on: Some(on), ttl: Some(ttl), ..Req::cmd("signal") }, false);
+    let from = f.contains_key("hook").then(hook_session).flatten();
+    let r = call(&Req { spec, name: Some(name), on: Some(on), ttl: Some(ttl), from, ..Req::cmd("signal") }, false);
     if !r.ok { die(&r.msg, 1) }
     if !f.contains_key("quiet") && !f.contains_key("q") { println!("{}", r.msg) }
 }
@@ -453,10 +462,10 @@ fn cmd_hooks(a: &[String]) {
             // keep the session for --wait (default 20m), or end it at once with --wait off.
             let wait = f.get("wait").map(String::as_str).unwrap_or("20m");
             let notify = if wait == "off" {
-                "caffai signal agent off -q".to_string()
+                "caffai signal agent off --hook -q".to_string()
             } else {
                 let secs = parse_seconds(wait).filter(|s| (1..=caffai::safety::MAX_TTL).contains(s)).unwrap_or_else(|| die("--wait is a time up to 1h like 20m, or off", 2));
-                format!("caffai signal agent --ttl {secs}s -q")
+                format!("caffai signal agent --ttl {secs}s --hook -q")
             };
             eprintln!("{}", if wait == "off" { "caffai: when the agent waits for approval, the session ends at once (--wait 20m keeps it instead)".to_string() }
                       else { format!("caffai: when the agent waits for approval, the session stays for {wait} (--wait off ends it at once)") });
@@ -464,10 +473,10 @@ fn cmd_hooks(a: &[String]) {
             println!(r#"{{
   "statusLine": {{ "type": "command", "command": "caffai statusline" }},
   "hooks": {{
-    "UserPromptSubmit": [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }}] }}],
-    "PostToolUse":      [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }}] }}],
+    "UserPromptSubmit": [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent --ttl 3m --hook -q" }}] }}],
+    "PostToolUse":      [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent --ttl 3m --hook -q" }}] }}],
     "Notification":     [{{ "hooks": [{{ "type": "command", "command": "{notify}" }}] }}],
-    "Stop":             [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent off -q" }}] }}]
+    "Stop":             [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent off --hook -q" }}] }}]
   }}
 }}"#);
         }

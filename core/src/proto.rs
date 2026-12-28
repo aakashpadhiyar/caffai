@@ -43,6 +43,9 @@ pub struct Req {
     pub on: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttl: Option<i64>,
+    /// Which of several senders of one signal this is (an agent's session id): each one's off ends only its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// Who is asking ("terminal"); the menu bar app leaves it out. Shown in status and used to word the quit prompt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,

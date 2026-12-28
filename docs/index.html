@@ -99,10 +99,10 @@
     <details><summary>See what it prints</summary><pre class="out" tabindex="0"><code>{
   "statusLine": { "type": "command", "command": "caffai statusline" },
   "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }] }],
-    "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }] }],
-    "Notification":     [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 1200s -q" }] }],
-    "Stop":             [{ "hooks": [{ "type": "command", "command": "caffai signal agent off -q" }] }]
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 3m --hook -q" }] }],
+    "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 3m --hook -q" }] }],
+    "Notification":     [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 1200s --hook -q" }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "command": "caffai signal agent off --hook -q" }] }]
   }
 }</code></pre></details>
   </div>

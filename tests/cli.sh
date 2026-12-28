@@ -311,6 +311,16 @@ echo "$OUT" | python3 -c 'import json,sys; h=json.load(sys.stdin)["hooks"]; asse
 OUT=$("$C" hooks claude-code --wait off 2>/dev/null); has "wait off" "signal agent off"
 OUT=$("$C" hooks claude-code --wait 5m 2>/dev/null); has "wait 5m" "--ttl 300s"
 check "hooks --wait too long" 2 "$C" hooks claude-code --wait 3h
+# two agent sessions, running the commands the snippet prints, with the input Claude Code gives its hooks
+hook() { printf '{"session_id":"%s","hook_event_name":"%s","tool_response":"é"}' "$2" "$1" | PATH="$T:$PATH" sh -c "$("$C" hooks claude-code 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["hooks"][sys.argv[1]][0]["hooks"][0]["command"])' "$1")"; }
+reset; "$C" signal agent off -q   # drop what the signal checks above left live
+hook UserPromptSubmit one; hook UserPromptSubmit two; hook Stop one
+sleep 2.5; "$C" status -q && ok || bad "one agent session stopping leaves the other one awake"
+hook Stop two
+waitfor 3 1 && ok || bad "the last agent session stopping ends the session"
+hook UserPromptSubmit one; hook UserPromptSubmit two; "$C" signal agent off -q
+waitfor 3 1 && ok || bad "a plain off ends the signal for every agent session"
+reset
 check "hooks shell" 0 "$C" hooks shell
 check "hooks unknown" 2 "$C" hooks nonesuch
 "$C" completions bash > "$T/c.bash" && bash -n "$T/c.bash" && ok || bad "bash completions parse"

@@ -16,7 +16,7 @@ pub struct Engine {
     spec: Option<SessionSpec>,
     since: Option<i64>,
     last_end: Option<String>,
-    signals: HashMap<String, i64>, // name → expiry
+    signals: HashMap<(String, String), i64>, // (name, sender) → expiry; the sender is "" unless a hook said which session it is
     off: std::collections::HashSet<String>, // signals turned off on purpose (a Stop hook), as opposed to lapsed
     pub focus: FocusRun,
     holds: Vec<Awake>,
@@ -80,7 +80,7 @@ impl Engine {
         self.warning = if s.lid { Self::helper_warning(lid::state()) } else { None };
         self.helper_ready_at = None;
         self.seen = Some(now_in);
-        self.signal_seen = s.until.kind == "signal" && self.signals.get(s.until.name.as_deref().unwrap_or("")).is_some_and(|t| *t > now());
+        self.signal_seen = s.until.kind == "signal" && self.signal_left(s.until.name.as_deref().unwrap_or("")) > 0;
         self.pid_start = s.until.pid.and_then(sys::proc_start);
         self.spec = Some(s);
         self.since = Some(now());
@@ -183,13 +183,23 @@ impl Engine {
         self.since = None;
     }
 
-    pub fn signal(&mut self, name: &str, on: bool, ttl: i64) {
-        if on { self.signals.insert(name.into(), now() + ttl); self.off.remove(name); } else { self.signals.remove(name); self.off.insert(name.into()); }
+    /// An off without a sender ends the signal for every sender.
+    pub fn signal(&mut self, name: &str, from: &str, on: bool, ttl: i64) {
+        let t = now();
+        self.signals.retain(|(n, f), x| *x > t && (on || n != name || !(from.is_empty() || f == from)));
+        if on { self.signals.insert((name.into(), from.into()), t + ttl); self.off.remove(name); }
+        else if self.signal_left(name) == 0 { self.off.insert(name.into()); }
+    }
+
+    /// Seconds until the last sender's signal lapses, 0 when none is live.
+    fn signal_left(&self, name: &str) -> i64 {
+        self.signals.iter().filter(|((n, _), _)| n == name).map(|(_, x)| *x - now()).max().unwrap_or(0).max(0)
     }
 
     pub fn status(&self) -> Status {
-        let mut signals: Vec<String> = self.signals.iter().filter(|(_, t)| **t > now()).map(|(n, _)| n.clone()).collect();
+        let mut signals: Vec<String> = self.signals.iter().filter(|(_, t)| **t > now()).map(|((n, _), _)| n.clone()).collect();
         signals.sort();
+        signals.dedup();
         Status {
             on: self.spec.is_some(),
             until_text: self.spec.as_ref().map(|s| until_text(&s.until)).unwrap_or_default(),
@@ -213,7 +223,7 @@ impl Engine {
         let (Some(s), Some(i)) = (&self.spec, &self.seen) else { return vec![] };
         let lease = (s.until.kind == "signal").then(|| {
             let name = s.until.name.clone().unwrap_or_default();
-            let left = self.signals.get(&name).map(|t| *t - now()).unwrap_or(0).max(0);
+            let left = self.signal_left(&name);
             (name, left)
         });
         let mut lines = safety::lines(&self.limits, i, lease.as_ref().map(|(n, l)| (n.as_str(), *l)), MACHINE);
@@ -266,7 +276,7 @@ impl Engine {
                         return Resp { msg: format!("signal '{name}' isn't on the allow-list in ~/.config/caffai/config.toml"), ..Default::default() };
                     }
                 }
-                self.signal(&name, on, ttl);
+                self.signal(&name, r.from.as_deref().unwrap_or(""), on, ttl);
                 if on && !self.active() {
                     // a hook fired with nothing running: use the caller's profile of that name, ending when the signal lapses
                     let mut s = r.spec.clone().unwrap_or_default();
@@ -311,7 +321,7 @@ impl Engine {
             }
             "signal" => {
                 let name = s.until.name.clone().unwrap_or_default();
-                if self.signals.get(&name).is_some_and(|x| *x > t) { self.signal_seen = true }
+                if self.signal_left(&name) > 0 { self.signal_seen = true }
                 else if self.signal_seen || t - self.since.unwrap_or(t) > 120 {
                     // never seen within 2 minutes counts as lapsed too: a missing hook shouldn't keep the computer awake forever
                     // a Stop hook ending the signal is the normal way out; only a lapse is news
@@ -419,6 +429,23 @@ mod tests {
         assert!(!e.active() && !e.live_signals(), "a refused signal starts and records nothing");
         let r = e.handle(&Req { name: Some("agent".into()), on: Some(false), ..Req::cmd("signal") });
         assert!(r.ok, "turning a signal off is always allowed");
+    }
+
+    #[test]
+    fn each_sender_ends_only_its_own_signal() {
+        let mut e = Engine::default();
+        e.signal("agent", "one", true, 60);
+        e.signal("agent", "two", true, 60);
+        assert_eq!(e.status().signals, ["agent"], "one name, however many senders");
+        e.signal("agent", "one", false, 0);
+        assert!(e.signal_left("agent") > 0 && !e.off.contains("agent"), "two is still working; if it dies now, that is a lapse");
+        e.signal("agent", "two", false, 0);
+        assert!(e.signal_left("agent") == 0 && e.off.contains("agent"), "the last one out ends it on purpose");
+
+        e.signal("agent", "one", true, 60);
+        e.signal("build", "", true, 60);
+        e.signal("agent", "", false, 0);
+        assert_eq!(e.status().signals, ["build"], "a plain off ends every sender of that name, and no other name");
     }
 
     #[test]
