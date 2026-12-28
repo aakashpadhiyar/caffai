@@ -10,108 +10,93 @@
 <meta property="og:title" content="caffai: keep your Mac awake until the work is done">
 <meta property="og:description" content="A menu bar app and command that ends when the work does, not when a timer says so.">
 <meta property="og:image" content="https://aakashpadhiyar.github.io/caffai/assets/icon-512.png">
+<meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#ff5a36">
 <link rel="icon" href="assets/favicon.png">
 <link rel="apple-touch-icon" href="assets/icon-128.png">
-<link rel="preload" href="assets/rubik.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script src="main.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
+<svg hidden>
+  <symbol id="i-sun" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.2"/><path d="M10 2.2v1.9M10 15.9v1.9M2.2 10h1.9M15.9 10h1.9M4.5 4.5l1.3 1.3M14.2 14.2l1.3 1.3M4.5 15.5l1.3-1.3M14.2 5.8l1.3-1.3"/></symbol>
+  <symbol id="i-lid" viewBox="0 0 20 20"><rect x="3.8" y="4.5" width="12.4" height="8.5" rx="1.4"/><path d="M1.8 15.5h16.4"/></symbol>
+  <symbol id="i-focus" viewBox="0 0 20 20"><circle cx="10" cy="10" r="5.6"/><path d="M10 2v5M10 13v5M2 10h5M13 10h5"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.4"/><path d="M8.6 2.6h2.8l.4 2 1.6.9 2-.7 1.4 2.4-1.6 1.4v1.8l1.6 1.4-1.4 2.4-2-.7-1.6.9-.4 2H8.6l-.4-2-1.6-.9-2 .7-1.4-2.4 1.6-1.4V9.6L3.2 8.2l1.4-2.4 2 .7 1.6-.9z"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 20"><rect x="2" y="5.5" width="17.5" height="9" rx="2.6"/><rect x="4" y="7.5" width="10" height="5" rx="1" fill="currentColor"/><path d="M21.8 8.8v2.4"/></symbol>
+  <symbol id="i-temp" viewBox="0 0 20 20"><path d="M7.2 11.2V4.6a2 2 0 0 1 4 0v6.6a3.5 3.5 0 1 1-4 0zM9.2 7.5v6M14 4.5h2.4M14 7.3h1.6M14 10.1h2.4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="currentColor" stroke="none"/><path d="M6.6 10.3l2.3 2.3 4.5-5" class="cut"/></symbol>
+</svg>
 
-<div class="hot" id="top">
-  <header class="wrap nav">
-    <a class="brand" href="#top"><img src="assets/icon.svg" alt="" width="38" height="38">caffai</a>
-    <nav aria-label="Main"><a href="#ways">Commands</a><a href="#agents">Agents</a><a href="#focus">Focus Run</a><a href="#lid">Lid closed</a><a href="#install">Install</a><a href="https://github.com/aakashpadhiyar/caffai">Source code</a></nav>
-  </header>
-  <div class="wrap intro">
-    <h1>Keeps your Mac awake until the work is done.</h1>
-    <div>
-      <p>A timer has to guess. caffai watches the command, download or coding agent you’re waiting for, then lets your Mac sleep.</p>
-      <a class="btn" href="https://github.com/aakashpadhiyar/caffai/releases/latest/download/caffai.dmg">Download for Mac</a>
+<div class="desk" id="top">
+  <header class="menubar"><div class="wrap">
+    <a class="brand" href="#top"><img src="assets/icon.svg" alt="" width="22" height="22">caffai</a>
+    <nav aria-label="Main"><a href="#ways">Commands</a><a href="#agents">Agents</a><a href="#lid">Lid closed</a><a href="#focus">Focus Run</a><a href="#install">Install</a><a href="https://github.com/aakashpadhiyar/caffai">Source</a></nav>
+    <button class="mb-icon" id="mbIcon" type="button" aria-label="caffai menu" aria-expanded="true" aria-controls="pop"><svg viewBox="0 0 20 20" class="cup" aria-hidden="true"></svg></button><span id="clock"></span>
+  </div></header>
+
+  <div class="wrap scene">
+    <div class="intro">
+      <h1>Keeps your Mac awake until the work is done.</h1>
+      <p>It watches the command, download or coding agent you’re waiting for, then lets your Mac sleep.</p>
+      <p class="get"><a class="btn" href="https://github.com/aakashpadhiyar/caffai/releases/latest/download/caffai.dmg">Download for Mac</a><span>Free. Version 0.2.0, for Apple silicon.</span></p>
+    </div>
+
+    <div class="pop" id="pop">
+      <div class="p-head"><svg viewBox="0 0 20 20" class="cup big" aria-hidden="true"></svg><div><b id="pTitle"></b><small id="pSub"></small></div><button class="sw large" type="button" role="switch" aria-label="Keep awake" data-k="on"></button></div>
+      <div class="chips" role="group" aria-label="Duration"><button type="button" data-d="forever" aria-label="No end">∞</button><button type="button" data-d="30m">30m</button><button type="button" data-d="1h">1h</button><button type="button" data-d="2h">2h</button><button type="button" data-d="4h">4h</button><button type="button" data-d="quiet">quiet</button></div>
+      <div class="p-card">
+        <div class="p-row"><svg class="i"><use href="#i-sun"/></svg>Keep display on<button class="sw" type="button" role="switch" aria-label="Keep display on" data-k="display"></button></div>
+        <div class="p-row"><svg class="i"><use href="#i-lid"/></svg>Run with lid closed<button class="sw" type="button" role="switch" aria-label="Run with lid closed" data-k="lid"></button></div>
+        <div class="p-row"><svg class="i"><use href="#i-focus"/></svg>Focus Run<button class="sw" type="button" role="switch" aria-label="Focus Run" data-k="focus"></button></div>
+        <div id="pFocus" hidden>
+          <div class="seg" role="group" aria-label="Other apps"><button type="button" data-o="leave">Leave</button><button type="button" data-o="slow">Slow</button><button type="button" data-o="freeze">Freeze</button></div>
+          <p class="p-note" id="pNote"></p>
+          <ul class="apps" id="pApps"></ul>
+        </div>
+      </div>
+      <table class="p-card agents"><thead><tr><th scope="col">Agents</th><th scope="col">5h left</th><th scope="col">week left</th></tr></thead><tbody id="pAgents"></tbody></table>
+      <div class="p-foot"><a href="#lid"><svg class="i"><use href="#i-gear"/></svg>Settings</a><a href="https://aakashpadhiyar.github.io/">Aakash Padhiyar</a><button type="button" id="quit">Quit</button></div>
+    </div>
+
+    <div class="term">
+      <pre id="term" tabindex="0" role="log" aria-label="Terminal"></pre>
+      <div class="cmds" id="cmds" role="group" aria-label="Run a command"></div>
     </div>
   </div>
-
-  <section class="wrap night" aria-label="How a session ends">
-    <div class="pick" id="pick" role="group" aria-label="Stay awake"></div>
-    <div class="lanes" id="lanes">
-      <svg class="mug" id="mug" viewBox="0 0 200 190" aria-hidden="true">
-        <clipPath id="mugclip"><path d="M26 66h116v52a44 44 0 0 1-44 44H70a44 44 0 0 1-44-44z"/></clipPath>
-        <path class="mug-body" d="M26 66h116v52a44 44 0 0 1-44 44H70a44 44 0 0 1-44-44z"/>
-        <path class="mug-ear" d="M142 82h12a20 20 0 0 1 0 40h-13"/>
-        <g clip-path="url(#mugclip)"><rect class="mug-fill" x="20" y="78" width="130" height="90"/></g>
-        <path class="mug-steam" d="M64 48l20-17-20-17M96 48h24"/>
-      </svg>
-      <div class="lane"><span id="workName"></span><div class="track" id="work"></div></div>
-      <div class="lane"><span>Your Mac</span><div class="track mac" id="mac"><i></i><b></b></div></div>
-    </div>
-    <div class="result"><code id="cmd"></code><p id="why" role="status"></p></div>
-  </section>
 </div>
 
 <main id="main">
-
-<section class="wrap both" id="try">
-  <div class="head">
-    <h2>One session, from the menu or the terminal</h2>
-    <p>Both talk to the same background process. Change something in one and the other knows. Try it here.</p>
-  </div>
-  <div class="menu-side">
-    <div class="mbar"><b>Finder</b><span class="grow"></span><button class="mb-icon" id="mbIcon" aria-label="caffai menu" aria-expanded="true" aria-controls="pop"><svg viewBox="0 0 20 20" class="cup" aria-hidden="true"></svg></button><span id="clock"></span></div>
-    <div class="pop" id="pop">
-      <div class="p-head"><svg viewBox="0 0 20 20" class="cup big" aria-hidden="true"></svg><div><b id="pTitle"></b><small id="pSub"></small></div><button class="sw" role="switch" aria-label="Keep awake" data-k="on"></button></div>
-      <div class="chips" role="group" aria-label="Duration"><button data-d="forever" aria-label="No end">∞</button><button data-d="30m">30m</button><button data-d="1h">1h</button><button data-d="2h">2h</button><button data-d="4h">4h</button><button data-d="quiet">quiet</button></div>
-      <div class="p-card">
-      <div class="p-row">Keep display on<button class="sw" role="switch" aria-label="Keep display on" data-k="display"></button></div>
-      <div class="p-row">Run with lid closed<button class="sw" role="switch" aria-label="Run with lid closed" data-k="lid"></button></div>
-      <div class="p-row">Focus Run<button class="sw" role="switch" aria-label="Focus Run" data-k="focus"></button></div>
-      <div class="p-focus" id="pFocus" hidden>
-        <div class="seg" role="group" aria-label="Other apps"><button data-o="leave">Leave</button><button data-o="slow">Slow</button><button data-o="freeze">Freeze</button></div>
-        <p class="p-note" id="pNote"></p>
-        <ul class="apps" id="pApps"></ul>
-      </div>
-      </div>
-      <table class="p-card p-agents"><thead><tr><th scope="col">Agents</th><th scope="col">5h left</th><th scope="col">week left</th></tr></thead><tbody id="pAgents"></tbody></table>
-    </div>
-  </div>
-  <div class="term">
-    <pre id="term" tabindex="0" role="log" aria-label="Terminal"></pre>
-    <div class="cmds" id="cmds" role="group" aria-label="Run a command"></div>
+<section class="wrap" id="ends">
+  <h2>It stops when the work stops</h2>
+  <div class="seg wide" id="pick" role="group" aria-label="Stay awake for"></div>
+  <div class="card lanes" id="lanes">
+    <div class="lane"><span id="workName"></span><div class="track" id="work"></div></div>
+    <div class="lane"><span>Your Mac</span><div class="track mac" id="mac"><i></i><b></b></div></div>
+    <div class="result"><code id="cmd"></code><p id="why" role="status"></p></div>
   </div>
 </section>
 
 <section class="wrap" id="ways">
   <h2>Say what you’re waiting for</h2>
-  <p class="sub">When it’s over, your Mac goes back to its normal sleep settings.</p>
-  <dl class="ways">
-    <div><dt>A command</dt><dd><code>caffai run -- cargo build --release</code><p>Output and exit code pass straight through, so it works in scripts and CI.</p></dd></div>
-    <div><dt>A download or export</dt><dd><code>caffai watch file ~/Downloads/macOS.ipsw</code><p>Ends once the file hasn’t changed for 30 seconds.</p></dd></div>
-    <div><dt>An app</dt><dd><code>caffai watch app "Final Cut Pro"</code><p>Ends a few seconds after it quits. For a single process, use <code>caffai watch pid 4127</code>.</p></dd></div>
-    <div><dt>A coding agent or script</dt><dd><code>caffai signal agent --ttl 3m</code><p>Something has to refresh this signal. When it stops, the session runs out by itself.</p></dd></div>
-    <div><dt>A time</dt><dd><code>caffai on 90m</code> <code>caffai until 18:30</code><p>A time that has already passed today means tomorrow, and caffai says so.</p></dd></div>
-    <div><dt>Quiet</dt><dd><code>caffai on "quiet 10m"</code><p>With Focus Run, stays awake until the apps you kept have used less than 2% CPU for ten minutes.</p></dd></div>
+  <dl class="card rows ways">
+    <div><dt>A command</dt><dd><code>caffai run -- cargo build --release</code><p>Passes output and exit code through.</p></dd></div>
+    <div><dt>A download</dt><dd><code>caffai watch file ~/Downloads/macOS.ipsw</code><p>Ends 30 seconds after the file stops changing.</p></dd></div>
+    <div><dt>An app</dt><dd><code>caffai watch app "Final Cut Pro"</code><p>Ends when it quits. For one process, use <code>watch pid 4127</code>.</p></dd></div>
+    <div><dt>An agent or script</dt><dd><code>caffai signal agent --ttl 3m</code><p>Ends when nothing refreshes the signal.</p></dd></div>
+    <div><dt>A time</dt><dd><code>caffai on 90m</code><p>Or <code>caffai until 18:30</code>.</p></dd></div>
+    <div><dt>Quiet</dt><dd><code>caffai on "quiet 10m"</code><p>Ends when the apps you keep in Focus Run go idle.</p></dd></div>
   </dl>
 </section>
 
-<section class="dark" id="agents"><div class="wrap split">
+<section class="wrap split" id="agents">
   <div>
-    <h2>Your coding agent finishes the job, then the Mac sleeps</h2>
-    <p>With hooks, every prompt and tool call refreshes a signal. When the agent stops or hangs, the session ends.</p>
-    <p>While it waits for your approval, the Mac stays awake for 20 minutes. Use <code>--wait off</code> to let it sleep at once.</p>
-    <p>The menu shows how much of your 5-hour and weekly limits is left. If your agent runs out with the lid closed, the Mac goes to sleep about 10 minutes later.</p>
-    <p>Works with Claude Code, Codex and Antigravity. OpenCode, Grok and Kimi are built in too, but not yet tried with a real login.</p>
-  </div>
-  <div>
-    <p class="say">See what each agent has left:</p>
-    <div class="code"><pre><code>caffai usage</code></pre></div>
-    <details open><summary>Example</summary><pre class="out"><code>agent         5h left              week left
-Claude Code   72% · resets 16:10   41% · resets Fri 00:30
-Codex         35% · resets 19:00   80% · resets Mon 09:00
-sleep on limit: on</code></pre></details>
-    <p class="say">Print the hooks for Claude Code, then paste them into its settings:</p>
+    <h2>Your coding agent finishes, then the Mac sleeps</h2>
+    <p>The menu shows what’s left of your 5-hour and weekly limits. If your agent runs out with the lid closed, the Mac sleeps about 10 minutes later.</p>
+    <p>Add hooks and the session follows the agent. While it waits for your approval, the Mac stays awake for 20 minutes.</p>
     <div class="code"><pre><code>caffai hooks claude-code</code></pre></div>
-    <details><summary>See what it prints</summary><pre class="out"><code>{
+    <details><summary>See what it prints</summary><pre class="out" tabindex="0"><code>{
   "statusLine": { "type": "command", "command": "caffai statusline" },
   "hooks": {
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }] }],
@@ -121,126 +106,144 @@ sleep on limit: on</code></pre></details>
   }
 }</code></pre></details>
   </div>
-</div></section>
+  <div>
+    <h3>Limits</h3>
+    <ul class="card rows works">
+      <li>Claude Code<span><svg class="i"><use href="#i-check"/></svg>Works</span></li>
+      <li>Codex<span><svg class="i"><use href="#i-check"/></svg>Works</span></li>
+      <li>Antigravity<span><svg class="i"><use href="#i-check"/></svg>Works</span></li>
+      <li>OpenCode<span>Built in, not tried yet</span></li>
+      <li>Grok<span>Built in, not tried yet</span></li>
+      <li>Kimi<span>Built in, not tried yet</span></li>
+    </ul>
+    <p class="hint">“Not tried yet” means not with a real login.</p>
+  </div>
+</section>
+
+<section class="wrap split flip" id="lid">
+  <div>
+    <h2>Close the lid. It keeps going.</h2>
+    <p>An optional helper keeps your MacBook running with the display off, for as long as the session lasts. You set when it stops.</p>
+    <dl class="rule" role="status">
+      <div><dt>Lid closed</dt><dd id="ruleClosed"></dd></div>
+      <div><dt>Lid open</dt><dd id="ruleOpen"></dd></div>
+    </dl>
+    <p>Twenty seconds after a session ends with the lid shut, the Mac goes to sleep.</p>
+    <details><summary>How the helper works</summary>
+      <p>macOS asks for your password once, when you install it. It turns lid sleep off only during a caffai session, and trusts only the copy of caffai that installed it. <code>caffai lid uninstall</code> removes it.</p>
+      <p>Tested on 28 December 2026, plugged in: awake for 3 minutes with the lid closed. On battery it was last tested for 1 minute 45 seconds, on 21 December.</p>
+      <p>More limits are in <code>~/.config/caffai/config.toml</code>. <code>caffai doctor</code> prints the ones in effect.</p></details>
+  </div>
+  <div class="win" id="settings">
+    <div class="titlebar"><i></i><i></i><i></i><b id="winTitle">Temperature</b></div>
+    <div class="tabs" role="tablist" aria-label="Settings">
+      <button type="button" role="tab" id="t-power" aria-controls="s-power" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-power"/></svg>Lid &amp; Power</button>
+      <button type="button" role="tab" id="t-heat" aria-controls="s-heat" aria-selected="true"><svg class="i"><use href="#i-temp"/></svg>Temperature</button>
+    </div>
+    <div class="pane" id="s-power" role="tabpanel" aria-labelledby="t-power" hidden>
+      <h3>Lid closed</h3>
+      <div class="card rows"><div>Lid helper<span><svg class="i"><use href="#i-check"/></svg>Ready</span></div><div>Sleep when agents hit their limit<button class="sw" type="button" role="switch" aria-checked="true" aria-label="Sleep when agents hit their limit" id="onLimit"></button></div></div>
+      <h3>Battery</h3>
+      <div class="card rows"><label>Stop below<select id="floor"><option value="0">Off</option><option value="10">10%</option><option value="15">15%</option><option value="20" selected>20% (default)</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option></select></label></div>
+    </div>
+    <div class="pane" id="s-heat" role="tabpanel" aria-labelledby="t-heat">
+      <h3>Lid open</h3>
+      <div class="card rows"><label>Stop above<select id="openTemp"><option value="0">Off</option><option value="40">40°C</option><option value="42">42°C</option><option value="45">45°C</option><option value="48">48°C</option><option value="50" selected>50°C (default)</option><option value="55">55°C</option></select></label></div>
+      <h3>Lid closed</h3>
+      <div class="card rows"><label>Stop above<select id="maxTemp"><option value="0">Off</option><option value="40">40°C</option><option value="42">42°C</option><option value="45" selected>45°C (default)</option><option value="48">48°C</option><option value="50">50°C</option><option value="55">55°C</option></select></label></div>
+    </div>
+  </div>
+</section>
 
 <section class="wrap split" id="focus">
   <div>
     <h2>Focus Run gives your work the whole Mac</h2>
-    <p>Choose the apps that matter. caffai keeps the Mac awake, lets the display sleep and moves everything else out of the way.</p>
-    <p>Finder, the Dock, your terminal and system services are never touched. Each change is written down before it’s made, and undone when the session ends, even if caffai itself was killed.</p>
-    <details><summary>What we measured</summary><p>On a MacBook with Apple silicon, keeping only Visual Studio Code in Slow mode, 19 other apps moved to the background. A benchmark inside the kept app took the same 0.24 s before and during. <code>caffai off</code> put every app back to its exact earlier priority.</p><p>Slow lowers priority. It doesn’t reliably slow downloads, so use Freeze for that. A browser is slowed as a whole, because its tabs can’t be reached from outside.</p></details>
+    <p>Keep the apps you need. caffai moves the rest out of the way, and puts everything back when the session ends, even after a crash.</p>
+    <p>Finder, the Dock, your terminal and system services are never touched.</p>
+    <button class="btn plain" type="button" id="tryFocus">Try it in the menu</button>
   </div>
-  <dl class="modes">
-    <div><dt>Leave</dt><dd>Other apps carry on as usual. Only the ones you kept count for quiet mode.</dd></div>
-    <div><dt>Slow</dt><dd>Other apps get the lowest processor priority and slower disk access. They stay open and usable.</dd></div>
-    <div><dt>Freeze</dt><dd>Other apps stop completely. Open one and it resumes within a second. Apps playing or recording audio are only slowed.</dd></div>
-  </dl>
+  <div>
+    <h3>Other apps</h3>
+    <dl class="card rows modes">
+      <div><dt>Leave</dt><dd>Carry on as usual.</dd></div>
+      <div><dt>Slow</dt><dd>Lowest priority. They stay open and usable.</dd></div>
+      <div><dt>Freeze</dt><dd>Stop completely until you open them. Apps playing audio are only slowed.</dd></div>
+    </dl>
+  </div>
 </section>
 
-<section class="hot" id="lid"><div class="wrap split">
-  <div>
-    <h2>Close the lid. It keeps going.</h2>
-    <p>A MacBook normally sleeps when you shut it. With an optional helper, caffai keeps it running for as long as your session lasts, with the display turned all the way down.</p>
-    <button class="btn" id="lidBtn" type="button">Close the lid</button>
-    <p class="lidsay" id="lidSay" role="status">Display on, build running.</p>
-  </div>
-  <div class="laptop" id="laptop" aria-hidden="true"><div class="lid"><pre>$ caffai run -- cargo build
-awake while cargo runs</pre></div><div class="base"></div></div>
-  <dl class="stops">
-    <div><dt>Too hot</dt><dd>It ends when the battery passes 45 °C with the lid closed, or 50 °C with it open. You can change both in Settings.</dd></div>
-    <div><dt>Low battery</dt><dd>It ends below 30% with the lid closed, or 20% with it open.</dd></div>
-    <div><dt>Too long</dt><dd>Four hours is the limit with the lid closed, whatever the hooks say.</dd></div>
-    <div><dt>Still shut afterwards</dt><dd>20 seconds after the session ends, caffai puts the Mac to sleep so your bag doesn’t get warm.</dd></div>
-  </dl>
-  <details class="wide"><summary>How the helper works, and how it was tested</summary>
-    <p>macOS asks for your password once, when you install it with <code>caffai lid install</code> or from Settings. It turns lid sleep off only while a caffai session asks for it, and back on within a second of the session ending, crashing or being killed. It trusts only the caffai it was installed from, so install it from Applications, not from the disk image. <code>caffai lid uninstall</code> removes it.</p>
-    <p>Tested on 28 December 2026, plugged in: awake for 3 minutes with the lid closed. After a 1-minute session, the Mac slept 25 seconds later. On battery, it was last tested for 1 minute 45 seconds, on 21 December.</p>
-    <p><code>caffai doctor</code> prints the limits in effect. More of them are in <code>~/.config/caffai/config.toml</code>. Choosing Sleep from the Apple menu always works.</p>
-  </details>
-</div></section>
-
-<section class="wrap split" id="profiles">
+<section class="wrap split flip" id="profiles">
   <div>
     <h2>Save it as a profile</h2>
-    <p>Type a profile’s name as a command. Put a <code>.caffai.toml</code> in your repo and the whole team gets the same session. If caffai doesn’t know a setting, it says so instead of ignoring it.</p>
-    <table><caption>Five are built in</caption><tbody>
-      <tr><th scope="row"><code>caffai agent</code></th><td>4 hours</td></tr>
-      <tr><th scope="row"><code>caffai build</code></th><td>While the <code>build</code> signal is refreshed</td></tr>
-      <tr><th scope="row"><code>caffai download</code></th><td>2 hours</td></tr>
-      <tr><th scope="row"><code>caffai present</code></th><td>2 hours, display stays on</td></tr>
-      <tr><th scope="row"><code>caffai overnight</code></th><td>Until 08:00, ends below 30% battery</td></tr>
-    </tbody></table>
-  </div>
-  <figure class="file"><figcaption>~/code/shop/.caffai.toml</figcaption><pre><code>[profile.release]
+    <p>Type a profile’s name to start it. Put a <code>.caffai.toml</code> in your repo and the whole team gets the same session.</p>
+    <div class="code"><pre><code>[profile.release]
 until = "signal release"
-display = "sleep"
 keep = ["Xcode", "Simulator", "Terminal"]
 others = "slow"
-pause = ["Dropbox"]
-battery_floor = 30
-
-# change one setting of a built-in profile
-[profile.agent]
-display = "awake"</code></pre></figure>
-</section>
-
-<section class="wrap install" id="install">
-  <div class="head">
-    <h2>Install caffai</h2>
-    <a class="btn" href="https://github.com/aakashpadhiyar/caffai/releases/latest/download/caffai.dmg">Download for Mac</a>
-    <p>Version 0.2.0, about 1 MB. For Macs with Apple silicon and macOS 13 or later. The command also builds on Linux.</p>
+battery_floor = 30</code></pre></div>
   </div>
   <div>
-    <details open><summary>With the disk image</summary><ol><li>Open <b>caffai.dmg</b> and drag caffai to Applications.</li><li>Open it. Apple hasn’t notarized caffai, so macOS blocks the first launch. Go to System Settings, Privacy &amp; Security and click <b>Open Anyway</b>.</li><li>The cup appears in your menu bar.</li></ol>
-      <p>To use the <code>caffai</code> command, open Settings, General and click <b>Install</b> under Terminal. Or link it yourself:</p>
-      <div class="code"><pre><code>mkdir -p ~/.local/bin
-ln -sf /Applications/caffai.app/Contents/Resources/bin/caffai ~/.local/bin/caffai</code></pre></div>
-      <p>If <code>~/.local/bin</code> isn’t on your PATH, add <code>export PATH="$HOME/.local/bin:$PATH"</code> to <code>~/.zshrc</code>.</p></details>
-    <details><summary>With Homebrew</summary><p>The app and the command together:</p><div class="code"><pre><code>brew install --cask aakashpadhiyar/caffai/caffai</code></pre></div>
-      <p>Or only the command, built from source, on macOS or Linux:</p><div class="code"><pre><code>brew install aakashpadhiyar/caffai/caffai</code></pre></div><p>If Homebrew says the tap isn’t trusted, run <code>brew trust aakashpadhiyar/caffai</code> first.</p><p>Pick one, since both provide <code>caffai</code>. The first one clears the download quarantine for you, so macOS won’t block the first launch.</p></details>
-    <details><summary>From source</summary><p>You need Rust and the Xcode Command Line Tools. This runs the tests, builds the app and links the command:</p><div class="code"><pre><code>git clone https://github.com/aakashpadhiyar/caffai
+    <h3>Built in</h3>
+    <dl class="card rows builtin">
+      <div><dt><code>caffai agent</code></dt><dd>4 hours</dd></div>
+      <div><dt><code>caffai build</code></dt><dd>While the build signal is refreshed</dd></div>
+      <div><dt><code>caffai download</code></dt><dd>2 hours</dd></div>
+      <div><dt><code>caffai present</code></dt><dd>2 hours, display on</dd></div>
+      <div><dt><code>caffai overnight</code></dt><dd>Until 08:00</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="wrap" id="install">
+  <h2>Install caffai</h2>
+  <div class="seg wide" role="tablist" aria-label="Install with">
+    <button type="button" role="tab" id="t-dmg" aria-controls="s-dmg" aria-selected="true">Disk image</button><button type="button" role="tab" id="t-brew" aria-controls="s-brew" aria-selected="false" tabindex="-1">Homebrew</button><button type="button" role="tab" id="t-src" aria-controls="s-src" aria-selected="false" tabindex="-1">Source</button>
+  </div>
+  <div class="card panel" id="s-dmg" role="tabpanel" aria-labelledby="t-dmg">
+    <ol><li><a href="https://github.com/aakashpadhiyar/caffai/releases/latest/download/caffai.dmg">Download caffai.dmg</a> and drag caffai to Applications.</li><li>Open it. Apple hasn’t notarized caffai, so macOS blocks the first launch. Go to System Settings, Privacy &amp; Security and click <b>Open Anyway</b>.</li><li>For the <code>caffai</code> command, open Settings, General and click <b>Install</b> under Terminal.</li></ol>
+  </div>
+  <div class="card panel" id="s-brew" role="tabpanel" aria-labelledby="t-brew" hidden>
+    <p>The app and the command:</p><div class="code"><pre><code>brew install --cask aakashpadhiyar/caffai/caffai</code></pre></div>
+    <p>Only the command, on macOS or Linux:</p><div class="code"><pre><code>brew install aakashpadhiyar/caffai/caffai</code></pre></div>
+    <p>Pick one. If Homebrew says the tap isn’t trusted, run <code>brew trust aakashpadhiyar/caffai</code> first.</p>
+  </div>
+  <div class="card panel" id="s-src" role="tabpanel" aria-labelledby="t-src" hidden>
+    <p>You need Rust and the Xcode Command Line Tools.</p><div class="code"><pre><code>git clone https://github.com/aakashpadhiyar/caffai
 cd caffai
-./build.sh install</code></pre></div><p>On Linux, build only the command:</p><div class="code"><pre><code>cd caffai/core && cargo build --release
-cp target/release/caffai ~/.local/bin/</code></pre></div></details>
-    <details><summary>Add the closed-lid helper</summary><p>Optional. It asks for your password once.</p><div class="code"><pre><code>caffai lid install
-caffai lid on</code></pre></div></details>
-    <details><summary>Uninstall</summary><div class="code"><pre><code>caffai off; caffai lid uninstall
-rm -rf /Applications/caffai.app ~/.local/bin/caffai
-rm -rf ~/.config/caffai ~/Library/Application\ Support/caffai</code></pre></div><p>With Homebrew, run <code>brew uninstall --cask caffai</code>. Add <code>--zap</code> to remove settings too.</p></details>
+./build.sh install</code></pre></div>
+    <p>On Linux, build only the command:</p><div class="code"><pre><code>cd caffai/core && cargo build --release
+cp target/release/caffai ~/.local/bin/</code></pre></div>
   </div>
+  <p class="hint">For Macs with Apple silicon and macOS 13 or later.</p>
 </section>
 
-<section class="wrap split fine">
-  <div>
-    <h2>What it can’t do yet</h2>
-    <ul><li>Run on Intel Macs</li><li>Start by itself when a Wi-Fi network, charger or display is connected</li><li>Use a global hotkey, <code>caffai://</code> links or Shortcuts actions</li><li>Control single browser tabs</li></ul>
-    <p>The Linux version comes from the same source but has had less real-world testing. Reports are welcome.</p>
-  </div>
-  <div>
-    <h2>Private by default</h2>
-    <p>No accounts, analytics or update checks. Settings and history stay on your Mac.</p>
-    <p>To show agent limits, caffai asks the agents you’re logged in to, through their own commands. For OpenCode and Kimi, it sends your saved login to their own servers and nowhere else.</p>
+<section class="wrap" id="more">
+  <h2>Good to know</h2>
+  <div class="card rows folds">
+    <details><summary>What stays private</summary><p>No accounts, analytics or update checks. Settings and history stay on your Mac.</p><p>To show agent limits, caffai asks the agents you’re logged in to, through their own commands. For OpenCode and Kimi, it sends your saved login to their own servers and nowhere else.</p></details>
+    <details><summary>What it can’t do yet</summary><ul><li>Run on Intel Macs</li><li>Start by itself when a Wi-Fi network, charger or display is connected</li><li>Use a global hotkey, <code>caffai://</code> links or Shortcuts actions</li><li>Control single browser tabs</li></ul><p>The Linux version has had less real-world testing. Reports are welcome.</p></details>
     <details><summary>How it works on macOS</summary><div class="scroll" tabindex="0" role="region" aria-label="Methods on macOS"><table><tbody>
-      <tr><th scope="row">Background process</th><td><code>caffai serve</code>, in Rust. About 5 MB of memory. It quits after a minute with nothing on. The app and the command reach it over a Unix socket.</td></tr>
-      <tr><th scope="row">Stay awake</th><td><code>IOPMAssertionCreateWithDescription</code>, type <code>PreventUserIdleSystemSleep</code></td></tr>
-      <tr><th scope="row">Display awake</th><td>A second assertion, <code>PreventUserIdleDisplaySleep</code></td></tr>
-      <tr><th scope="row">Lid closed</th><td>The root helper watches for a <code>caffai lid</code> assertion and runs <code>pmset -a disablesleep</code></td></tr>
-      <tr><th scope="row">Slow</th><td><code>setpriority</code> with <code>PRIO_DARWIN_BG</code>, reversed with 0</td></tr>
+      <tr><th scope="row">Background process</th><td><code>caffai serve</code>, in Rust. About 5 MB of memory. It quits after a minute with nothing on.</td></tr>
+      <tr><th scope="row">Stay awake</th><td><code>PreventUserIdleSystemSleep</code> assertion</td></tr>
+      <tr><th scope="row">Display on</th><td><code>PreventUserIdleDisplaySleep</code> assertion</td></tr>
+      <tr><th scope="row">Lid closed</th><td>The helper runs <code>pmset -a disablesleep</code> during a session</td></tr>
+      <tr><th scope="row">Slow</th><td><code>setpriority</code> with <code>PRIO_DARWIN_BG</code></td></tr>
       <tr><th scope="row">Freeze</th><td><code>SIGSTOP</code> and <code>SIGCONT</code></td></tr>
-      <tr><th scope="row">Brightness</th><td>DisplayServices, built-in display only</td></tr>
-      <tr><th scope="row">Battery and heat</th><td>IOPowerSources and the <code>thermalpressurelevel</code> notification</td></tr>
     </tbody></table></div></details>
     <details><summary>How it works on Linux</summary><div class="scroll" tabindex="0" role="region" aria-label="Methods on Linux"><table><tbody>
-      <tr><th scope="row">Stay awake</th><td><code>systemd-inhibit --what=sleep</code>, tied to caffai’s process</td></tr>
-      <tr><th scope="row">Display awake</th><td><code>--what=idle</code>, honoured by KDE and most desktops. GNOME has its own inhibitor.</td></tr>
-      <tr><th scope="row">Lid closed</th><td><code>--what=handle-lid-switch</code>. No root, nothing to install.</td></tr>
-      <tr><th scope="row">Slow</th><td><code>CPUWeight</code> and <code>IOWeight</code> set to 1 on the app’s scope, back to 100 after</td></tr>
+      <tr><th scope="row">Stay awake</th><td><code>systemd-inhibit --what=sleep</code></td></tr>
+      <tr><th scope="row">Display on</th><td><code>--what=idle</code>, on KDE and most desktops. GNOME has its own.</td></tr>
+      <tr><th scope="row">Lid closed</th><td><code>--what=handle-lid-switch</code>. Nothing to install.</td></tr>
+      <tr><th scope="row">Slow</th><td><code>CPUWeight</code> and <code>IOWeight</code> set to 1</td></tr>
       <tr><th scope="row">Not on Linux</th><td>Heat stop, audio detection, resuming a frozen app when you open it</td></tr>
     </tbody></table></div></details>
+    <details><summary>Uninstall</summary><div class="code"><pre><code>caffai off; caffai lid uninstall
+rm -rf /Applications/caffai.app ~/.local/bin/caffai
+rm -rf ~/.config/caffai ~/Library/Application\ Support/caffai</code></pre></div><p>With Homebrew: <code>brew uninstall --cask --zap caffai</code>.</p></details>
   </div>
 </section>
 </main>
 
-<footer class="hot"><div class="wrap"><p>caffai is made by <a href="https://aakashpadhiyar.github.io/">Aakash Padhiyar</a> and free under the MIT license.</p><p><a href="https://github.com/aakashpadhiyar/caffai">Source code</a> <a href="https://github.com/aakashpadhiyar/caffai/releases">Releases</a> <a href="https://github.com/aakashpadhiyar/caffai/issues">Report a problem</a></p></div></footer>
+<footer class="wrap"><p>Made by <a href="https://aakashpadhiyar.github.io/">Aakash Padhiyar</a>. Free under the MIT license.</p><p><a href="https://github.com/aakashpadhiyar/caffai">Source</a><a href="https://github.com/aakashpadhiyar/caffai/releases">Releases</a><a href="https://github.com/aakashpadhiyar/caffai/issues">Report a problem</a></p></footer>
 </body>
 </html>
