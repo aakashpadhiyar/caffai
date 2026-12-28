@@ -194,7 +194,7 @@ display = "awake"</code></pre></figure>
 ln -sf /Applications/caffai.app/Contents/Resources/bin/caffai ~/.local/bin/caffai</code></pre></div>
       <p>If <code>~/.local/bin</code> isn’t on your PATH, add <code>export PATH="$HOME/.local/bin:$PATH"</code> to <code>~/.zshrc</code>.</p></details>
     <details><summary>With Homebrew</summary><p>The app and the command together:</p><div class="code"><pre><code>brew install --cask aakashpadhiyar/caffai/caffai</code></pre></div>
-      <p>Or only the command, built from source, on macOS or Linux:</p><div class="code"><pre><code>brew install aakashpadhiyar/caffai/caffai</code></pre></div><p>Pick one, since both provide <code>caffai</code>. The first one clears the download quarantine for you, so macOS won’t block the first launch.</p></details>
+      <p>Or only the command, built from source, on macOS or Linux:</p><div class="code"><pre><code>brew install aakashpadhiyar/caffai/caffai</code></pre></div><p>If Homebrew says the tap isn’t trusted, run <code>brew trust aakashpadhiyar/caffai</code> first.</p><p>Pick one, since both provide <code>caffai</code>. The first one clears the download quarantine for you, so macOS won’t block the first launch.</p></details>
     <details><summary>From source</summary><p>You need Rust and the Xcode Command Line Tools. This runs the tests, builds the app and links the command:</p><div class="code"><pre><code>git clone https://github.com/aakashpadhiyar/caffai
 cd caffai
 ./build.sh install</code></pre></div><p>On Linux, build only the command:</p><div class="code"><pre><code>cd caffai/core && cargo build --release

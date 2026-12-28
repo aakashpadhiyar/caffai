@@ -10,7 +10,7 @@ Developed by [Aakash Padhiyar](https://aakashpadhiyar.github.io/).
 
 - **Disk image:** download `caffai.dmg` from Releases, drag caffai to Applications. It is ad-hoc signed, not notarized: allow the first launch in System Settings → Privacy & Security → Open Anyway.
 - **The `caffai` command:** in the app, Settings → General → Terminal → Install (links `~/.local/bin/caffai`), or `ln -sf /Applications/caffai.app/Contents/Resources/bin/caffai ~/.local/bin/caffai`.
-- **Homebrew:** `brew install --cask aakashpadhiyar/caffai/caffai` for the app and the command, or `brew install aakashpadhiyar/caffai/caffai` for the command only, built from source (macOS or Linux, with shell completions). Pick one.
+- **Homebrew:** `brew install --cask aakashpadhiyar/caffai/caffai` for the app and the command, or `brew install aakashpadhiyar/caffai/caffai` for the command only, built from source (macOS or Linux, with shell completions). Pick one. If Homebrew says the tap isn't trusted, run `brew trust aakashpadhiyar/caffai` first.
 
 Site: <https://aakashpadhiyar.github.io/caffai/> (from `docs/`).
 
