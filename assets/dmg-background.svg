@@ -17,7 +17,7 @@
   <!-- heading -->
   <text x="40" y="50" font-family="Menlo, monospace" font-size="10" letter-spacing="1.6" fill="#8A7B6D">CAFFAI VERSION · KEEP-AWAKE FOR THE MENU BAR AND TERMINAL</text>
   <text x="40" y="80" font-family="Helvetica Neue, Helvetica, sans-serif" font-size="22" font-weight="600" fill="#1D1410">Drag caffai into Applications</text>
-  <text x="40" y="102" font-family="Helvetica Neue, Helvetica, sans-serif" font-size="13" fill="#6B5F57">Then open it from there. For the terminal command: Settings → CLI.</text>
+  <text x="40" y="102" font-family="Helvetica Neue, Helvetica, sans-serif" font-size="13" fill="#6B5F57">Then open it from there. For the terminal command: Settings → General.</text>
 
   <!-- the logo's prompt: a typed line from the app to Applications, chevron and cursor -->
   <text x="252" y="214" font-family="Menlo, monospace" font-size="11" fill="#A89584">$ caffai on</text>
