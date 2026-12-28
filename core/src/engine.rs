@@ -26,6 +26,7 @@ pub struct Engine {
     last_cpu: HashMap<i32, u64>,
     last_sample: Option<Instant>,
     signal_seen: bool,
+    pid_start: Option<i64>, // when the watched process started: a pid can be reused, a pid and start time can't
     file_size: Option<u64>,
     file_since: i64,
     warned_hot: bool,
@@ -44,6 +45,12 @@ pub struct Engine {
 
 /// How often the safety rules run, in ticks (seconds). CAFFAI_CHECK_EVERY=1 lets tests finish quickly.
 fn check_every() -> u64 { std::env::var("CAFFAI_CHECK_EVERY").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(5) }
+
+/// Whether the process that had this pid and start time is gone, even if another one has the pid now.
+fn pid_gone(pid: i32, start: Option<i64>) -> bool {
+    if unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { return true }
+    matches!((start, sys::proc_start(pid)), (Some(then), Some(now)) if then != now)
+}
 
 impl Engine {
     pub fn active(&self) -> bool { self.spec.is_some() }
@@ -74,6 +81,7 @@ impl Engine {
         self.helper_ready_at = None;
         self.seen = Some(now_in);
         self.signal_seen = s.until.kind == "signal" && self.signals.get(s.until.name.as_deref().unwrap_or("")).is_some_and(|t| *t > now());
+        self.pid_start = s.until.pid.and_then(sys::proc_start);
         self.spec = Some(s);
         self.since = Some(now());
         self.last_end = None;
@@ -297,7 +305,7 @@ impl Engine {
             "at" if s.until.date.is_some_and(|d| t >= d) => return self.stop("timer finished"),
             "pid" => {
                 let p = s.until.pid.unwrap_or(0);
-                if unsafe { libc::kill(p, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                if pid_gone(p, self.pid_start) {
                     return self.stop(&format!("process {p} exited"));
                 }
             }
@@ -418,5 +426,20 @@ mod tests {
         let mut e = Engine::default();
         let r = e.handle(&Req { spec: Some(SessionSpec::default()), ..Req::cmd("update") });
         assert!(!r.ok && r.msg == "nothing is running");
+    }
+
+    #[test]
+    fn a_reused_pid_is_not_the_watched_process() {
+        let me = std::process::id() as i32;
+        let start = sys::proc_start(me);
+        assert!(start.is_some());
+        assert!(!pid_gone(me, start), "the same process is still running");
+        assert!(pid_gone(me, start.map(|s| s - 60)), "same pid, different start time: another process");
+        assert!(!pid_gone(me, None), "unknown start time: fall back to the pid alone");
+
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let (pid, start) = (child.id() as i32, sys::proc_start(child.id() as i32));
+        child.wait().unwrap();
+        assert!(pid_gone(pid, start), "the process exited");
     }
 }
