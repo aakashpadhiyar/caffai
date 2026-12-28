@@ -475,7 +475,7 @@ fn cmd_hooks(a: &[String]) {
   "hooks": {{
     "UserPromptSubmit": [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent --ttl 3m --hook -q" }}] }}],
     "PostToolUse":      [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent --ttl 3m --hook -q" }}] }}],
-    "Notification":     [{{ "hooks": [{{ "type": "command", "command": "{notify}" }}] }}],
+    "Notification":     [{{ "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog", "hooks": [{{ "type": "command", "command": "{notify}" }}] }}],
     "Stop":             [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent off --hook -q" }}] }}]
   }}
 }}"#);

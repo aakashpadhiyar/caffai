@@ -311,6 +311,11 @@ echo "$OUT" | python3 -c 'import json,sys; h=json.load(sys.stdin)["hooks"]; asse
 OUT=$("$C" hooks claude-code --wait off 2>/dev/null); has "wait off" "signal agent off"
 OUT=$("$C" hooks claude-code --wait 5m 2>/dev/null); has "wait 5m" "--ttl 300s"
 check "hooks --wait too long" 2 "$C" hooks claude-code --wait 3h
+# Claude Code also notifies when it has been idle for a minute: that must not wake the session it just ended
+"$C" hooks claude-code 2>/dev/null | python3 -c 'import json,re,sys
+n = json.load(sys.stdin)["hooks"]["Notification"]
+runs = lambda kind: any(re.fullmatch(g.get("matcher", ".*"), kind) for g in n)
+assert runs("permission_prompt") and runs("elicitation_dialog") and runs("elicitation_url_dialog") and not runs("idle_prompt")' 2>/dev/null && ok || bad "only a question holds the session, not an idle notice"
 # two agent sessions, running the commands the snippet prints, with the input Claude Code gives its hooks
 hook() { printf '{"session_id":"%s","hook_event_name":"%s","tool_response":"é"}' "$2" "$1" | PATH="$T:$PATH" sh -c "$("$C" hooks claude-code 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["hooks"][sys.argv[1]][0]["hooks"][0]["command"])' "$1")"; }
 reset; "$C" signal agent off -q   # drop what the signal checks above left live

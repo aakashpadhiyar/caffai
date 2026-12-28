@@ -101,7 +101,7 @@
   "hooks": {
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 3m --hook -q" }] }],
     "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 3m --hook -q" }] }],
-    "Notification":     [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 1200s --hook -q" }] }],
+    "Notification":     [{ "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog", "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 1200s --hook -q" }] }],
     "Stop":             [{ "hooks": [{ "type": "command", "command": "caffai signal agent off --hook -q" }] }]
   }
 }</code></pre></details>
