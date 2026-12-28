@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host.sizingOptions = []                       // we size the popover ourselves: it otherwise grows upward
         popover.contentViewController = host
         popover.behavior = .transient
-        popover.animates = true
+        popover.animates = false                      // opens at once, like a menu
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.target = self
@@ -41,7 +41,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateIcon(animated: false)
 
         // the session lives in the core (CLI, hooks and timers change it too): follow it once a second
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.model.refresh(apps: self?.popover.isShown == true) }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            let open = self?.popover.isShown == true
+            self?.model.refresh(apps: open)
+            if open { self?.model.loadUsage() }
+        }
+        // agent limits follow in the background: the core asks only whoever is due, mostly nobody
+        model.refreshUsage(all: true)
+        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.model.refreshUsage() }.tolerance = 5
         model.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.fit(); self?.updateIconIfNeeded() } }.store(in: &bag)
         NSApp.mainMenu = NSMenu()
         DispatchQueue.main.async { self.warnIfTemporary() }
@@ -92,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if popover.isShown { popover.performClose(nil); return }
         model.refresh(sync: true)
+        model.menuWillOpen()
         host.view.layoutSubtreeIfNeeded()
         popover.contentSize = host.sizeThatFits(in: NSSize(width: 340, height: 1000))
         popover.show(relativeTo: item.button!.bounds, of: item.button!, preferredEdge: .minY)
@@ -100,11 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showSettings() {
         popover.performClose(nil)
-        if settings == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(m: model)))
-            w.title = "caffai Settings"; w.styleMask = [.titled, .closable]; w.isReleasedWhenClosed = false
-            settings = w
-        }
+        if settings == nil { settings = settingsWindow(model) }
         settings?.center(); settings?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }

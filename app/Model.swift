@@ -24,6 +24,15 @@ final class Model: ObservableObject {
         }
     }
     private var inFlight = false
+    @Published var limits = HeatLimits()
+    @Published var usage: UsageSnapshot?
+    @Published var sleepOnLimit = Config.load().sleepOnLimit {
+        didSet { var c = Config.load(); c.sleepOnLimit = sleepOnLimit; c.save() }
+    }
+    @Published var picked = Config.load().agents
+    @Published var usageAge = ""          // "just now", "3m ago": the oldest number on show
+    @Published var checking = false
+    private var usageInFlight = false
     private var icons: [String: NSImage] = [:]
 
     init() {
@@ -52,6 +61,62 @@ final class Model: ObservableObject {
     private func apply(_ new: Status, _ withApps: Bool) {
         if new != st { st = new }
         if withApps { let a = runningApps(); if a.map({ "\($0.name)\($0.state)" }) != apps.map({ "\($0.name)\($0.state)" }) { apps = a } }
+    }
+
+    func loadLimits() { if let l = fetchLimits() { limits = l } }
+
+    func setLimits(_ change: (inout Config) -> Void) {
+        var c = Config.load(); change(&c); c.save()
+        objectWillChange.send()
+        loadLimits()
+    }
+
+    func resetLimits() {
+        setLimits { $0.maxTemp = nil; $0.openTemp = nil; $0.lidHeat = nil; $0.openHeat = nil; $0.hot = "end" }
+    }
+
+    private var oldestReading: Int? { usage?.agents.compactMap(\.checkedAt).min() }
+
+    /// Shows the core's last reading. Cheap: the engine and the CLI write the same file.
+    func loadUsage() {
+        if let c = cachedUsage(), c != usage { usage = c }
+        let age = oldestReading.map { PopoverView.ageText(Int(Date().timeIntervalSince1970) - $0) } ?? ""
+        if age != usageAge { usageAge = age }
+    }
+
+    /// Checks in the background. Without `all`, the core decides who is due, so calling this often costs little.
+    func refreshUsage(all: Bool = false) {
+        loadUsage()
+        guard !usageInFlight else { return }
+        usageInFlight = true
+        if all { checking = true }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let new = fetchUsage(all: all)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.usageInFlight = false
+                if self.checking { self.checking = false }
+                if let new, new != self.usage { self.usage = new }
+                self.loadUsage()
+            }
+        }
+    }
+
+    /// The menu is about to show: the CLI may have changed a setting, and the numbers should be recent.
+    func menuWillOpen() {
+        let c = Config.load()
+        if c.sleepOnLimit != sleepOnLimit { sleepOnLimit = c.sleepOnLimit }
+        if c.agents != picked { picked = c.agents }
+        loadUsage()
+        refreshUsage(all: oldestReading.map { Int(Date().timeIntervalSince1970) - $0 >= 60 } ?? true)
+    }
+
+    /// Tick or untick an agent you are working on.
+    func togglePick(_ id: String) {
+        var c = Config.load()
+        if let i = c.agents.firstIndex(of: id) { c.agents.remove(at: i) } else { c.agents.append(id) }
+        c.save()
+        picked = c.agents
     }
 
     func spec() -> SessionSpec {

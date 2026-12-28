@@ -12,7 +12,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/caffai-focus.XXXXXX"); T=$(cd "$T" && pwd -P)   #
 cp "$SRC" "$T/caffai"; C="$T/caffai"
 ROOT="$T/apps"; mkdir -p "$ROOT" "$T/support" "$T/cfg"
 export CAFFAI_SUPPORT="$T/support" CAFFAI_APP_ROOTS="$ROOT/" XDG_CONFIG_HOME="$T/cfg" CAFFAI_NO_NOTIFY=1 CAFFAI_CHECK_EVERY=1
-unset CAFFAI_FAKE_BATTERY CAFFAI_FAKE_HEAT CAFFAI_FAKE_TEMP CAFFAI_FAKE_LID CAFFAI_FAKE_SLEEPDISABLED
+# fixed readings: a low battery or a hot Mac must not fail the suite
+export CAFFAI_FAKE_BATTERY=80 CAFFAI_FAKE_HEAT=0 CAFFAI_FAKE_TEMP=30; unset CAFFAI_FAKE_LID CAFFAI_FAKE_SLEEPDISABLED
 
 printf 'int main(void){for(;;){}}\n' > "$T/busy.c"
 for n in ZzKeep ZzOne ZzTwo; do
@@ -65,6 +66,16 @@ stopped $P_ZzOne && ok || bad "still paused after the engine died (that's the si
 "$C" status >/dev/null; settle 2          # any command starts a new engine, which undoes the old ledger first
 stopped $P_ZzOne && bad "the new engine resumes what the old one paused" || ok
 "$C" status -q && bad "the dead session isn't resurrected" || ok
+
+echo "== sessions that end by themselves"
+"$C" off >/dev/null 2>&1
+"$C" watch app ZzOne >/dev/null; settle; "$C" status -q && ok || bad "watch app is on while the app runs"
+kill $P_ZzOne; settle 8; "$C" status -q && bad "watch app ends when the app quits" || ok
+launch ZzOne
+OUT=$("$C" on quiet 1m 2>&1); case "$OUT" in *"needs kept apps"*) ok;; *) bad "quiet without kept apps is refused" "$OUT";; esac
+"$C" on quiet 1m --keep ZzKeep --others leave >/dev/null 2>&1; settle 70; "$C" status -q && ok || bad "quiet waits while a kept app is busy"
+kill -STOP $P_ZzKeep; settle 75; "$C" status -q && bad "quiet ends once the kept app is idle" || ok
+kill -CONT $P_ZzKeep
 
 echo "== pause list without keep"
 mkdir -p "$T/cfg/caffai"; printf '[profile.nap]\npause = ["ZzOne"]\nuntil = "5m"\n' > "$T/cfg/caffai/profiles.toml"

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>caffai: keep your Mac awake until the work is done</title>
-<meta name="description" content="caffai keeps your Mac awake while a command runs, a download grows, an app is open or a coding agent works, then lets it sleep. Menu bar app and command line. Free, open source, no network access.">
+<meta name="description" content="caffai keeps your Mac awake while a command runs, a download grows, an app is open or a coding agent works, then lets it sleep. Menu bar app and command line. Free and open source.">
 <meta name="author" content="Aakash Padhiyar">
 <link rel="canonical" href="https://aakashpadhiyar.github.io/caffai/">
 <meta property="og:title" content="caffai: keep your Mac awake until the work is done">
@@ -62,8 +62,8 @@
     <div class="pop" id="pop">
       <div class="p-head"><svg viewBox="0 0 20 20" class="cup big" aria-hidden="true"></svg><div><b id="pTitle"></b><small id="pSub"></small></div><button class="sw" role="switch" aria-label="Keep awake" data-k="on"></button></div>
       <div class="chips" role="group" aria-label="Duration"><button data-d="forever" aria-label="No end">∞</button><button data-d="30m">30m</button><button data-d="1h">1h</button><button data-d="2h">2h</button><button data-d="4h">4h</button><button data-d="quiet">quiet</button></div>
-      <div class="p-row">Display stays awake<button class="sw" role="switch" aria-label="Display stays awake" data-k="display"></button></div>
-      <div class="p-row">Keep running with lid closed<button class="sw" role="switch" aria-label="Keep running with lid closed" data-k="lid"></button></div>
+      <div class="p-row">Keep display on<button class="sw" role="switch" aria-label="Keep display on" data-k="display"></button></div>
+      <div class="p-row">Run with lid closed<button class="sw" role="switch" aria-label="Run with lid closed" data-k="lid"></button></div>
       <div class="p-row">Focus Run<button class="sw" role="switch" aria-label="Focus Run" data-k="focus"></button></div>
       <div class="p-focus" id="pFocus" hidden>
         <div class="seg" role="group" aria-label="Other apps"><button data-o="leave">Leave</button><button data-o="slow">Slow</button><button data-o="freeze">Freeze</button></div>
@@ -94,14 +94,22 @@
 <section class="dark" id="agents"><div class="wrap split">
   <div>
     <h2>Your coding agent finishes the job, then the Mac sleeps</h2>
-    <p>Long runs fail when the Mac sleeps halfway. With hooks, every prompt and tool call refreshes a signal. When the agent stops, so does the session. If it hangs, the signal runs out a few minutes later.</p>
-    <p>While the agent waits for your approval, the Mac stays awake for 20 minutes. Prefer it to sleep at once? Use <code>--wait off</code>. No signal lasts longer than an hour without being refreshed.</p>
-    <p><code>caffai hooks shell</code> prints the same idea for any script.</p>
+    <p>With hooks, every prompt and tool call refreshes a signal. When the agent stops or hangs, the session ends.</p>
+    <p>While it waits for your approval, the Mac stays awake for 20 minutes. Use <code>--wait off</code> to let it sleep at once.</p>
+    <p>The menu shows how much of your 5-hour and weekly limits is left. If your agent runs out with the lid closed, the Mac goes to sleep about 10 minutes later.</p>
+    <p>Works with Claude Code, Codex and Antigravity. OpenCode, Grok and Kimi are built in too, but not yet tried with a real login.</p>
   </div>
   <div>
+    <p class="say">See what each agent has left:</p>
+    <div class="code"><pre><code>caffai usage</code></pre></div>
+    <details open><summary>Example</summary><pre class="out"><code>agent         5h left              week left
+Claude Code   72% · resets 16:10   41% · resets Fri 00:30
+Codex         35% · resets 19:00   80% · resets Mon 09:00
+sleep on limit: on</code></pre></details>
     <p class="say">Print the hooks for Claude Code, then paste them into its settings:</p>
     <div class="code"><pre><code>caffai hooks claude-code</code></pre></div>
     <details><summary>See what it prints</summary><pre class="out"><code>{
+  "statusLine": { "type": "command", "command": "caffai statusline" },
   "hooks": {
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }] }],
     "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }] }],
@@ -136,15 +144,15 @@
   <div class="laptop" id="laptop" aria-hidden="true"><div class="lid"><pre>$ caffai run -- cargo build
 awake while cargo runs</pre></div><div class="base"></div></div>
   <dl class="stops">
-    <div><dt>Too hot</dt><dd>With the lid closed, the session ends above 45 °C battery temperature.</dd></div>
+    <div><dt>Too hot</dt><dd>It ends when the battery passes 45 °C with the lid closed, or 50 °C with it open. You can change both in Settings.</dd></div>
     <div><dt>Low battery</dt><dd>It ends below 30% with the lid closed, or 20% with it open.</dd></div>
     <div><dt>Too long</dt><dd>Four hours is the limit with the lid closed, whatever the hooks say.</dd></div>
     <div><dt>Still shut afterwards</dt><dd>20 seconds after the session ends, caffai puts the Mac to sleep so your bag doesn’t get warm.</dd></div>
   </dl>
   <details class="wide"><summary>How the helper works, and how it was tested</summary>
     <p>macOS asks for your password once, when you install it with <code>caffai lid install</code> or from Settings. It turns lid sleep off only while a caffai session asks for it, and back on within a second of the session ending, crashing or being killed. It trusts only the caffai it was installed from, so install it from Applications, not from the disk image. <code>caffai lid uninstall</code> removes it.</p>
-    <p>Tested on 21 December 2026: 65 seconds with the lid closed on the current core, and 1 minute 45 seconds in an earlier run on battery, with no gaps in a 3-second heartbeat. Brightness went from 0.495 to 0 and back to 0.495.</p>
-    <p>You can change the limits in <code>~/.config/caffai/config.toml</code>, and <code>caffai doctor</code> prints the ones in effect. Choosing Sleep from the Apple menu always works.</p>
+    <p>Tested on 28 December 2026, plugged in: awake for 3 minutes with the lid closed. After a 1-minute session, the Mac slept 25 seconds later. On battery, it was last tested for 1 minute 45 seconds, on 21 December.</p>
+    <p><code>caffai doctor</code> prints the limits in effect. More of them are in <code>~/.config/caffai/config.toml</code>. Choosing Sleep from the Apple menu always works.</p>
   </details>
 </div></section>
 
@@ -177,11 +185,11 @@ display = "awake"</code></pre></figure>
   <div class="head">
     <h2>Install caffai</h2>
     <a class="btn" href="https://github.com/aakashpadhiyar/caffai/releases/latest/download/caffai.dmg">Download for Mac</a>
-    <p>Version 0.1.1, under 1 MB. For Macs with Apple silicon and macOS 13 or later. The command also builds on Linux.</p>
+    <p>Version 0.2.0, about 1 MB. For Macs with Apple silicon and macOS 13 or later. The command also builds on Linux.</p>
   </div>
   <div>
     <details open><summary>With the disk image</summary><ol><li>Open <b>caffai.dmg</b> and drag caffai to Applications.</li><li>Open it. Apple hasn’t notarized caffai, so macOS blocks the first launch. Go to System Settings, Privacy &amp; Security and click <b>Open Anyway</b>.</li><li>The cup appears in your menu bar.</li></ol>
-      <p>To use the <code>caffai</code> command, open Settings, CLI and click <b>Install command</b>. Or link it yourself:</p>
+      <p>To use the <code>caffai</code> command, open Settings, General and click <b>Install</b> under Terminal. Or link it yourself:</p>
       <div class="code"><pre><code>mkdir -p ~/.local/bin
 ln -sf /Applications/caffai.app/Contents/Resources/bin/caffai ~/.local/bin/caffai</code></pre></div>
       <p>If <code>~/.local/bin</code> isn’t on your PATH, add <code>export PATH="$HOME/.local/bin:$PATH"</code> to <code>~/.zshrc</code>.</p></details>
@@ -207,9 +215,10 @@ rm -rf ~/.config/caffai ~/Library/Application\ Support/caffai</code></pre></div>
   </div>
   <div>
     <h2>Private by default</h2>
-    <p>caffai makes no network connections. There are no accounts, analytics or update checks. Settings and history stay on your Mac.</p>
+    <p>No accounts, analytics or update checks. Settings and history stay on your Mac.</p>
+    <p>To show agent limits, caffai asks the agents you’re logged in to, through their own commands. For OpenCode and Kimi, it sends your saved login to their own servers and nowhere else.</p>
     <details><summary>How it works on macOS</summary><div class="scroll" tabindex="0" role="region" aria-label="Methods on macOS"><table><tbody>
-      <tr><th scope="row">Background process</th><td><code>caffai serve</code>, in Rust. About 3 MB of memory and 0% CPU when idle. The app and the command reach it over a Unix socket.</td></tr>
+      <tr><th scope="row">Background process</th><td><code>caffai serve</code>, in Rust. About 5 MB of memory. It quits after a minute with nothing on. The app and the command reach it over a Unix socket.</td></tr>
       <tr><th scope="row">Stay awake</th><td><code>IOPMAssertionCreateWithDescription</code>, type <code>PreventUserIdleSystemSleep</code></td></tr>
       <tr><th scope="row">Display awake</th><td>A second assertion, <code>PreventUserIdleDisplaySleep</code></td></tr>
       <tr><th scope="row">Lid closed</th><td>The root helper watches for a <code>caffai lid</code> assertion and runs <code>pmset -a disablesleep</code></td></tr>

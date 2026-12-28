@@ -5,6 +5,7 @@ use caffai::profiles::{Profiles, TEMPLATE};
 use caffai::proto::{describe, until_text, Req, Resp, SessionSpec, Status};
 use caffai::server;
 use caffai::sys;
+use caffai::usage;
 use caffai::util::*;
 use std::collections::{BTreeSet, HashMap};
 use std::process::{exit, Command, Stdio};
@@ -14,7 +15,7 @@ fn die(msg: &str, code: i32) -> ! {
     exit(code)
 }
 
-const BOOL_FLAGS: [&str; 6] = ["lid", "json", "no-fallback", "quiet", "q", "help"];
+const BOOL_FLAGS: [&str; 7] = ["lid", "json", "no-fallback", "quiet", "q", "help", "due"];
 
 // The flags each command accepts: one table for parsing and for shell completions.
 const COMMON: &[&str] = &["keep", "pause", "others", "display", "lid", "floor", "no-fallback"];
@@ -24,6 +25,7 @@ const SIGNAL_FLAGS: &[&str] = &["ttl", "quiet", "q", "no-fallback"];
 const STATUS_FLAGS: &[&str] = &["json", "quiet", "q"];
 const LOG_FLAGS: &[&str] = &["since", "json"];
 const HOOKS_FLAGS: &[&str] = &["wait"];
+const USAGE_FLAGS: &[&str] = &["json", "sleep", "pick", "due"];
 
 fn flags_of(cmd: &str) -> &'static [&'static str] {
     match cmd {
@@ -34,6 +36,7 @@ fn flags_of(cmd: &str) -> &'static [&'static str] {
         "status" | "st" => STATUS_FLAGS,
         "log" => LOG_FLAGS,
         "hooks" => HOOKS_FLAGS,
+        "usage" => USAGE_FLAGS,
         _ => &[],
     }
 }
@@ -345,10 +348,12 @@ fn cmd_doctor() {
             None => {}
         }
     }
-    let (limits, bad) = caffai::safety::Limits::parse(&std::fs::read_to_string(config_toml_path()).unwrap_or_default());
+    let bad = caffai::safety::Limits::parse(&std::fs::read_to_string(config_toml_path()).unwrap_or_default()).1;
+    let limits = caffai::safety::Limits::load();
     println!("limits: closed lid ends above {:.0}°C battery temperature, after {}, below {}% battery or at thermal \"{}\"; signals {}",
         limits.max_temp, if limits.lid_max > 0 { fmt_left(limits.lid_max) } else { "no cap".into() }, limits.lid_floor,
         sys::thermal_name(limits.lid_heat), if limits.signals.is_empty() { "any name".to_string() } else { limits.signals.join(", ") });
+    println!("lid open: ends above {:.0}°C battery temperature or at thermal \"{}\" (0°C = off)", limits.open_temp, sys::thermal_name(limits.open_heat));
     for w in bad { println!("  warning: {w}") }
     match sys::power() { Some((p, ac)) => println!("battery: {p}% {} · floor {}%", if ac { "on power" } else { "on battery" }, c.floor), None => println!("battery: none") }
     println!("thermal: {}", sys::thermal_name(sys::heat()));
@@ -372,6 +377,69 @@ fn cmd_log(a: &[String]) {
     }
 }
 
+fn cmd_usage(a: &[String]) {
+    let (_, f) = parse_args(a, USAGE_FLAGS);
+    if let Some(v) = f.get("sleep") {
+        if !["on", "off"].contains(&v.as_str()) { die("--sleep is on or off", 2) }
+        set_config("sleepOnLimit", (v == "on").into()).unwrap_or_else(|e| die(&e, 1));
+        println!("sleep on limit: {v}");
+        return;
+    }
+    if let Some(v) = f.get("pick") {
+        let picked = if v == "auto" { vec![] } else { list(v) };
+        let known = usage::ids();
+        if let Some(x) = picked.iter().find(|x| !known.contains(x)) { die(&format!("no agent '{x}'. Pick from {} or auto", known.join(", ")), 2) }
+        set_config("agents", picked.clone().into()).unwrap_or_else(|e| die(&e, 1));
+        if picked.is_empty() { println!("working on: auto") }
+        else { println!("working on: {}", picked.iter().map(|id| usage::name(id)).collect::<Vec<_>>().join(", ")) }
+        return;
+    }
+    // an agent's CLI may exit before we finish writing to it: that must not kill us
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+    let s = if f.contains_key("due") { usage::refresh() } else { usage::snapshot() };
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    if f.contains_key("json") { println!("{}", serde_json::to_string_pretty(&s).unwrap_or_default()); return }
+    if s.agents.is_empty() { println!("no agents logged in"); return }
+    let cell = |w: Option<&usage::Window>| w.map(|w| {
+        let back = w.resets_at.map(|r| format!(" · resets {}", strftime(r, if r - now() < 86400 { "%H:%M" } else { "%a %H:%M" }))).unwrap_or_default();
+        format!("{:.0}%{back}", w.left)
+    }).unwrap_or_else(|| "-".into());
+    let picked = Config::load().agents;
+    println!("  {:<14} {:<24} {}", "agent", "5h left", "week left");
+    for a in &s.agents {
+        let of = |label: &str| a.windows.iter().find(|w| w.label == label);
+        let mark = if picked.contains(&a.id) { "*" } else { " " };
+        match &a.error {
+            Some(e) => println!("{mark} {:<14} {e}", a.name),
+            None => {
+                let month = of("month").map(|w| format!("  month {}", cell(Some(w)))).unwrap_or_default();
+                let note = a.note.as_ref().map(|n| format!("  ({n})")).unwrap_or_default();
+                println!("{mark} {:<14} {:<24} {}{month}{note}", a.name, cell(of("5h")), cell(of("week")));
+            }
+        }
+    }
+    let working = if picked.is_empty() { String::new() } else { format!(" · working on {}", picked.iter().map(|id| usage::name(id)).collect::<Vec<_>>().join(", ")) };
+    println!("sleep on limit: {}{working}", if Config::load().sleep_on_limit { "on" } else { "off" });
+}
+
+/// Claude Code's status line command: keeps the live limits it is handed, and shows them.
+fn cmd_statusline() {
+    let mut text = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut text);
+    let Some(w) = usage::providers::record_statusline(&text) else { return };
+    println!("{} left", w.iter().map(|w| format!("{} {:.0}%", w.label, w.left)).collect::<Vec<_>>().join(" · "));
+}
+
+/// The temperature limits in use and what the sensors read now, for Settings and scripts.
+fn cmd_limits() {
+    let l = caffai::safety::Limits::load();
+    println!("{}", serde_json::json!({
+        "maxTemp": l.max_temp, "openTemp": l.open_temp,
+        "lidHeat": sys::thermal_name(l.lid_heat), "openHeat": sys::thermal_name(l.open_heat),
+        "temp": sys::temp_c(), "heat": sys::thermal_name(sys::heat()),
+    }));
+}
+
 fn cmd_apps() {
     let names: BTreeSet<String> = sys::list_procs().into_iter().filter_map(|p| p.app).filter(|a| !PROTECTED.contains(&norm(a).as_str())).collect();
     for n in names { println!("{n}") }
@@ -392,7 +460,9 @@ fn cmd_hooks(a: &[String]) {
             };
             eprintln!("{}", if wait == "off" { "caffai: when the agent waits for approval, the session ends at once (--wait 20m keeps it instead)".to_string() }
                       else { format!("caffai: when the agent waits for approval, the session stays for {wait} (--wait off ends it at once)") });
+            eprintln!("caffai: statusLine gives caffai Claude's live limits; it replaces a status line you already have");
             println!(r#"{{
+  "statusLine": {{ "type": "command", "command": "caffai statusline" }},
   "hooks": {{
     "UserPromptSubmit": [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }}] }}],
     "PostToolUse":      [{{ "hooks": [{{ "type": "command", "command": "caffai signal agent --ttl 3m -q" }}] }}],
@@ -410,13 +480,13 @@ caffai signal job off -q              # when the job is done (if the calls just 
     }
 }
 
-const COMMANDS: [&str; 17] = ["status", "on", "off", "run", "watch", "lid", "focus", "profile", "signal", "why", "doctor", "log", "apps", "hooks", "completions", "about", "help"];
+const COMMANDS: [&str; 20] = ["status", "usage", "statusline", "limits", "on", "off", "run", "watch", "lid", "focus", "profile", "signal", "why", "doctor", "log", "apps", "hooks", "completions", "about", "help"];
 
 const SUBS: &[(&str, &[&str])] = &[
     ("lid", &["on", "off", "install", "uninstall", "status"]), ("profile", &["list", "names", "show", "edit", "use"]),
     ("watch", &["app", "file", "pid"]), ("hooks", &["claude-code", "shell"]), ("completions", &["zsh", "bash", "fish"]),
 ];
-const VALUES: &[(&str, &[&str])] = &[("others", &["slow", "freeze", "leave"]), ("display", &["sleep", "awake"])];
+const VALUES: &[(&str, &[&str])] = &[("others", &["slow", "freeze", "leave"]), ("display", &["sleep", "awake"]), ("sleep", &["on", "off"])];
 const PROFILE_NAMES: &str = "caffai profile names 2>/dev/null";
 
 fn dashed(c: &str) -> String { flags_of(c).iter().map(|f| if f.len() == 1 { format!("-{f}") } else { format!("--{f}") }).collect::<Vec<_>>().join(" ") }
@@ -494,6 +564,9 @@ caffai focus <apps...>          focus run: keep these apps working, slow the res
 caffai <profile>                start a profile: agent build download present overnight
 caffai profile list|show|edit   manage profiles (~/.config/caffai/profiles.toml)
 caffai signal <name> [on|off]   named signal for hooks; ends a "signal <name>" session when it lapses
+caffai usage [--pick ids|auto]  agent limits left (--sleep on|off)
+caffai statusline               live limits from Claude Code (see hooks claude-code)
+caffai limits                   temperature limits and current reading
 caffai why                      what is keeping the {MACHINE} awake right now
 caffai doctor                   check the helper, ledger and config
 caffai log [--since 1h]         session history
@@ -529,6 +602,9 @@ fn main() {
         "doctor" => cmd_doctor(),
         "log" => cmd_log(rest),
         "apps" => cmd_apps(),
+        "usage" => cmd_usage(rest),
+        "statusline" => cmd_statusline(),
+        "limits" => cmd_limits(),
         "hooks" => cmd_hooks(rest),
         "completions" => cmd_completions(rest),
         "about" | "version" | "--version" | "-v" => println!("caffai {VERSION}\nDeveloped by {NAME} · {WEBSITE}"),

@@ -47,14 +47,29 @@ pub fn profiles_path() -> PathBuf {
 pub struct Config {
     pub floor: i64, // end a session on battery below this percent; 0 disables
     pub hot: String,
+    /// End a closed-lid session when a coding agent runs out of its allowance and none is working.
+    #[serde(rename = "sleepOnLimit")]
+    pub sleep_on_limit: bool,
+    /// The agents the user says they are working on. Empty: whichever worked in the session.
+    pub agents: Vec<String>,
 }
 impl Default for Config {
-    fn default() -> Self { Config { floor: 20, hot: "end".into() } }
+    fn default() -> Self { Config { floor: 20, hot: "end".into(), sleep_on_limit: true, agents: vec![] } }
 }
 impl Config {
     pub fn load() -> Config {
         fs::read(config_path()).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default()
     }
+}
+
+/// Changes one setting and keeps the rest, which belong to the app.
+pub fn set_config(key: &str, value: serde_json::Value) -> Res<()> {
+    let mut all = match fs::read(config_path()) {
+        Ok(d) => serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&d).map_err(|e| format!("can't read {}: {e}", config_path().display()))?,
+        Err(_) => Default::default(),
+    };
+    all.insert(key.into(), value);
+    fs::write(config_path(), serde_json::Value::Object(all).to_string()).map_err(|e| e.to_string())
 }
 
 pub const LOG_LIMIT: u64 = 1_000_000;

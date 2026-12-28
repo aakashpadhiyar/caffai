@@ -6,7 +6,7 @@ import Darwin
 enum Dev {
     static let name = "Aakash Padhiyar"
     static let website = URL(string: "https://aakashpadhiyar.github.io/")!
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1"
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0"
 }
 
 struct CaffaiError: Error, CustomStringConvertible {
@@ -24,6 +24,7 @@ enum Paths {
     }()
     static var sock: String { support.appendingPathComponent("ctl.sock").path }
     static var config: URL { support.appendingPathComponent("config.json") }
+    static var usage: URL { support.appendingPathComponent("usage.json") }   // the core's last reading
     /// The core binary inside the app bundle.
     static var cli: String { Bundle.main.resourceURL!.appendingPathComponent("bin/caffai").path }
 }
@@ -42,6 +43,12 @@ struct Draft: Codable, Equatable {
 struct Config: Codable {
     var floor = 20
     var hot = "end"
+    var maxTemp: Double?           // temperature limits; nil: not set here, the core's default applies
+    var openTemp: Double?
+    var lidHeat: String?
+    var openHeat: String?
+    var sleepOnLimit = true
+    var agents: [String] = []      // the agents the user says they are working on; empty: automatic
     var draft = Draft()
 
     static func load() -> Config {
@@ -76,6 +83,12 @@ extension Config {
         var x = Config()
         x.floor = try c.decodeIfPresent(Int.self, forKey: .floor) ?? x.floor
         x.hot = try c.decodeIfPresent(String.self, forKey: .hot) ?? x.hot
+        x.maxTemp = try c.decodeIfPresent(Double.self, forKey: .maxTemp)
+        x.openTemp = try c.decodeIfPresent(Double.self, forKey: .openTemp)
+        x.lidHeat = try c.decodeIfPresent(String.self, forKey: .lidHeat)
+        x.openHeat = try c.decodeIfPresent(String.self, forKey: .openHeat)
+        x.sleepOnLimit = try c.decodeIfPresent(Bool.self, forKey: .sleepOnLimit) ?? x.sleepOnLimit
+        x.agents = try c.decodeIfPresent([String].self, forKey: .agents) ?? x.agents
         x.draft = try c.decodeIfPresent(Draft.self, forKey: .draft) ?? x.draft
         self = x
     }
@@ -137,6 +150,66 @@ struct Resp: Codable {
 private func makeEncoder() -> JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }
 private func makeDecoder() -> JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
 
+// MARK: temperature limits, as the core applies them
+
+struct HeatLimits: Codable, Equatable {
+    var maxTemp = 45.0       // lid closed, °C; 0 is off
+    var openTemp = 50.0      // lid open
+    var lidHeat = "fair"
+    var openHeat = "serious"
+    var temp: Double?        // the battery now
+    var heat: String?
+}
+
+func fetchLimits() -> HeatLimits? {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: Paths.cli)
+    p.arguments = ["limits"]
+    let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return nil }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    return try? JSONDecoder().decode(HeatLimits.self, from: data)
+}
+
+// MARK: agent usage, read by the core (core/src/usage)
+
+struct UsageWindow: Codable, Equatable {
+    var label = ""          // "5h" | "week" | "month"
+    var left = 0.0          // percent
+    var resetsAt: Int?
+}
+
+struct AgentUsage: Codable, Equatable, Identifiable {
+    var id = ""
+    var name = ""
+    var windows: [UsageWindow] = []
+    var note: String?
+    var error: String?
+    var checkedAt: Int?
+}
+
+struct UsageSnapshot: Codable, Equatable {
+    var fetchedAt = 0
+    var agents: [AgentUsage] = []
+}
+
+func cachedUsage() -> UsageSnapshot? {
+    (try? Data(contentsOf: Paths.usage)).flatMap { try? JSONDecoder().decode(UsageSnapshot.self, from: $0) }
+}
+
+/// Asks the logged-in agents: all of them, or only those whose reading is due. Takes seconds: never call it on the main thread.
+func fetchUsage(all: Bool) -> UsageSnapshot? {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: Paths.cli)
+    p.arguments = ["usage", "--json"] + (all ? [] : ["--due"])
+    let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return nil }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    return try? JSONDecoder().decode(UsageSnapshot.self, from: data)
+}
+
 // MARK: unix socket, one JSON line each way
 
 /// Returns nil when the core isn't running.
@@ -174,7 +247,7 @@ func call(_ r: Req) -> Resp? {
     p.arguments = ["serve"]
     p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
     try? p.run()
-    for _ in 0..<40 { usleep(100_000); if let resp = sendReq(r) { return resp } }
+    for _ in 0..<400 { usleep(10_000); if let resp = sendReq(r) { return resp } }
     return nil
 }
 

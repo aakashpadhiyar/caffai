@@ -96,7 +96,7 @@ function print(cmd, lines) {
   while (term.children.length > 12) term.firstElementChild.remove();
   term.scrollTop = term.scrollHeight;
 }
-/* wording is what caffai 0.1.1 prints */
+/* wording is what caffai 0.2.0 prints */
 const COMMANDS = {
   "caffai": status,
   "caffai on 90m": () => { Object.assign(st, { on: true, dur: "90m", started: Date.now() }); return status(); },

@@ -9,4 +9,5 @@ pub mod proto;
 pub mod safety;
 pub mod server;
 pub mod sys;
+pub mod usage;
 pub mod util;

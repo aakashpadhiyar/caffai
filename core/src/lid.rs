@@ -83,7 +83,7 @@ pub fn state() -> HelperState {
         let Ok(xml) = std::fs::read_to_string(&path) else { return HelperState::Missing };
         let exe = crate::sys::proc_path(std::process::id() as i32);
         if !trusts(&xml, &exe) { return HelperState::Untrusted }
-        let running = fake.is_some() || std::process::Command::new("/usr/bin/pgrep").args(["-x", "caffai-lid"]).output().map(|o| o.status.success()).unwrap_or(false);
+        let running = fake.is_some() || crate::sys::running("caffai-lid");
         if running { HelperState::Ready } else { HelperState::Stopped }
     }
     #[cfg(not(target_os = "macos"))]
@@ -111,6 +111,12 @@ fn refuse_in_tests() -> Res<()> {
     Ok(())
 }
 
+/// Stops the old helper and starts the new one. launchd refuses the start until the old one has quit, so it is retried
+/// for 10 s, and fails with launchd's last reason.
+pub fn reload_script(plist: &str) -> String {
+    format!("launchctl bootout system/{LID_LABEL} 2>/dev/null; for i in $(seq 50); do e=$(launchctl bootstrap system {} 2>&1) && exit 0; sleep 0.2; done; echo \"$e\" >&2; exit 1", q(plist))
+}
+
 pub fn install(helper: &Path, allowed: &[String]) -> Res<()> {
     refuse_in_tests()?;
     if !helper.is_file() { return Err(format!("helper binary not found at {}", helper.display())) }
@@ -120,10 +126,11 @@ pub fn install(helper: &Path, allowed: &[String]) -> Res<()> {
     std::fs::write(&tmp, plist).map_err(|e| e.to_string())?;
     let (pl, tmps, h) = (plist_path(), tmp.display().to_string(), helper.display().to_string());
     let r = admin(&format!(
-        "mkdir -p {d} && cp {h} {dest} && chown root:wheel {dest} && chmod 755 {dest} \
+        // rm first: writing over a signed binary in place leaves macOS with a stale signature, and it kills the new one
+        "mkdir -p {d} && rm -f {dest} && cp {h} {dest} && chown root:wheel {dest} && chmod 755 {dest} \
          && cp {tmp} {pl} && chown root:wheel {pl} && chmod 644 {pl} \
-         && (launchctl bootout system/{LID_LABEL} 2>/dev/null; launchctl bootstrap system {pl})",
-        d = q(INSTALL_DIR), h = q(&h), dest = q(&dest), tmp = q(&tmps), pl = q(&pl)
+         && ({reload})",
+        d = q(INSTALL_DIR), h = q(&h), dest = q(&dest), tmp = q(&tmps), pl = q(&pl), reload = reload_script(&pl)
     ));
     let _ = std::fs::remove_file(tmp);
     r
@@ -167,6 +174,33 @@ mod tests {
         let h = "/Users/a";
         for p in ["/Volumes/caffai/caffai.app/Contents/Resources/bin/caffai", "/Users/a/Downloads/caffai.app/x", "/private/var/folders/x/AppTranslocation/A/d/caffai.app/x", "/tmp/x/caffai", "/private/tmp/claude/cf3/caffai"] { assert!(is_temporary(p, h), "{p}") }
         for p in ["/Applications/caffai.app/x", "/Users/a/Applications/caffai.app/x", "/opt/homebrew/Caskroom/caffai/0.1.0/caffai.app/x", "/Users/a/Work/caffai/build/caffai"] { assert!(!is_temporary(p, h), "{p}") }
+    }
+
+    /// Runs the reload against a fake launchctl whose bootstrap is refused `refusals` times, as macOS does
+    /// (37: operation already in progress) while the old helper is still quitting.
+    fn reload(name: &str, refusals: u32) -> (bool, u32) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("caffai-reload-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("calls");
+        let fake = dir.join("launchctl");
+        std::fs::write(&fake, format!("#!/bin/sh\n[ \"$1\" = bootstrap ] || exit 0\necho x >> '{}'\n[ $(wc -l < '{}') -gt {refusals} ] || exit 37\n", log.display(), log.display())).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ok = std::process::Command::new("/bin/sh").args(["-c", &reload_script("/x/it's.plist")])
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.display())).status().unwrap().success();
+        let calls = std::fs::read_to_string(&log).unwrap_or_default().lines().count() as u32;
+        let _ = std::fs::remove_dir_all(dir);
+        (ok, calls)
+    }
+
+    #[test]
+    fn reload_waits_for_the_old_helper() { assert_eq!(reload("late", 3), (true, 4)) }
+
+    #[test]
+    fn reload_gives_up_with_an_error() {
+        let t = std::time::Instant::now();
+        assert!(!reload("never", u32::MAX).0);
+        assert!(t.elapsed().as_secs() < 15);
     }
 
     /// Against a fake plist, so the real daemon and /Library are never involved.

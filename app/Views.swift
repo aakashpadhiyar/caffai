@@ -95,7 +95,7 @@ struct PopoverView: View {
             HStack(spacing: 12) {
                 CupView(fill: m.st.on ? 1 : 0, steam: m.st.on ? 1 : 0, lid: m.st.on && m.st.spec?.lid == true, dot: m.st.on && focusOn)
                     .frame(width: 44, height: 44)
-                    .animation(anim(.easeOut(duration: 0.45), m.st.on), value: m.st.on)
+                    .animation(anim(.easeOut(duration: 0.2), m.st.on), value: m.st.on)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(m.st.on ? "Awake" : "Off").font(.system(size: 17, weight: .semibold))
                     Text(subtitle).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -105,7 +105,8 @@ struct PopoverView: View {
                     .toggleStyle(.switch).labelsHidden().tint(accent)
             }
             if let e = m.error { Text(e).font(.system(size: 12)).foregroundColor(.red).fixedSize(horizontal: false, vertical: true) }
-            if m.st.on, let w = m.st.warning { Text(w).font(.system(size: 12)).foregroundColor(.red).fixedSize(horizontal: false, vertical: true) }
+            // the helper's own warning is the "Fix" row below
+            if m.st.on, m.helperOK, let w = m.st.warning { Text(w).font(.system(size: 12)).foregroundColor(.red).fixedSize(horizontal: false, vertical: true) }
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
                 ForEach(Self.durations, id: \.1) { label, value in
@@ -123,62 +124,160 @@ struct PopoverView: View {
                     .accessibilityLabel(value).accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            .animation(anim(.easeInOut(duration: 0.25), shownDur), value: shownDur)
+            .animation(anim(.easeInOut(duration: 0.12), shownDur), value: shownDur)
 
-            Divider()
-            row("Display stays awake", Binding(get: { m.draft.displayAwake }, set: { m.draft.displayAwake = $0 }))
-            Divider()
-            row("Keep running with lid closed", Binding(get: { m.draft.lid }, set: { m.draft.lid = $0 }))
-            if m.draft.lid && !m.helperOK {
-                Text(m.st.helper ? "The lid helper doesn't trust this copy of caffai. Reinstall it in Settings → Lid & Power." : "Needs the lid helper. Install it in Settings → Lid & Power.")
-                    .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Divider()
-            focusSection
-            if m.st.on, let lines = m.st.safety, !lines.isEmpty {
-                Divider()
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(lines, id: \.self) { Text($0).font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
+            card {
+                row("Keep display on", "sun.max", Binding(get: { m.draft.displayAwake }, set: { m.draft.displayAwake = $0 }))
+                row("Run with lid closed", "laptopcomputer", Binding(get: { m.draft.lid }, set: { m.draft.lid = $0 }))
+                if (m.draft.lid || (m.st.on && m.st.spec?.lid == true)) && !m.helperOK {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill").frame(width: 18)
+                        Text("Lid mode needs setup")
+                        Spacer()
+                        Button("Fix") {
+                            do { try m.installLid(); m.error = nil } catch { m.error = "\(error)" }
+                            m.refresh()
+                        }
+                        .controlSize(.small).help("Installs the lid helper. Asks for your password.")
+                    }
+                    .font(.system(size: 11)).foregroundColor(.red)
                 }
-                .accessibilityElement(children: .combine).accessibilityLabel("Safety limits")
+                focusSection
             }
-            Divider()
+            if let agents = m.usage?.agents, !agents.isEmpty {
+                card { agentsSection(agents) }
+            }
             HStack(spacing: 10) {
-                Button("Settings…", action: onSettings)
+                Button(action: onSettings) { Label("Settings", systemImage: "gearshape") }.keyboardShortcut(",", modifiers: .command)
                 Spacer()
                 Button { NSWorkspace.shared.open(Dev.website) } label: { Text("Aakash Padhiyar") }.help("caffai \(Dev.version) · \(Dev.website.absoluteString)")
-                Button("Quit", action: onQuit)
+                Button("Quit", action: onQuit).keyboardShortcut("q", modifiers: .command)
             }
             .buttonStyle(.plain).font(.system(size: 12)).foregroundColor(.secondary)
         }
         .padding(14).frame(width: 340)
     }
 
-    func row(_ title: String, _ b: Binding<Bool>) -> some View {
+    func card<V: View>(@ViewBuilder _ content: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 10, content: content)
+            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+    }
+
+    func row(_ title: String, _ icon: String, _ b: Binding<Bool>) -> some View {
         HStack(spacing: 6) {
+            Image(systemName: icon).font(.system(size: 12)).foregroundColor(.secondary).frame(width: 18).accessibilityHidden(true)
             Text(title).font(.system(size: 13))
             Spacer()
             Toggle(title, isOn: b).toggleStyle(.switch).labelsHidden().tint(accent).controlSize(.small)
         }
     }
 
+    /// "93% · 4:10 PM" or "56% · Fri". A dash once the reset has passed: the number is from before it.
+    static func usageText(_ w: UsageWindow?, now: Date = Date()) -> String {
+        guard let w else { return "–" }
+        let pct = "\(Int(w.left.rounded()))%"
+        guard let r = w.resetsAt else { return pct }
+        let reset = Date(timeIntervalSince1970: TimeInterval(r))
+        if reset <= now { return "–" }
+        let f = DateFormatter()
+        if reset.timeIntervalSince(now) < 86400 { f.timeStyle = .short } else { f.setLocalizedDateFormatFromTemplate("EEE") }
+        return "\(pct) · \(f.string(from: reset))"
+    }
+
+    /// Where a limit starts to matter: the meter turns orange and the reset time shows.
+    static let lowLeft = 20.0
+
+    static func cellText(_ w: UsageWindow?, now: Date = Date()) -> String {
+        let full = usageText(w, now: now)
+        guard let w, w.left > lowLeft else { return full }
+        return full.components(separatedBy: " · ")[0]
+    }
+
+    /// Percent left over a small meter. The number carries the meaning; the colour only draws the eye.
+    func usageCell(_ w: UsageWindow?, _ name: String) -> some View {
+        let text = Self.cellText(w)
+        let left = text == "–" ? nil : w?.left
+        let low = (left ?? 100) <= Self.lowLeft
+        let out = (left ?? 100) <= 0
+        return VStack(alignment: .trailing, spacing: 3) {
+            Text(text).font(.system(size: 11, weight: low ? .semibold : .regular).monospacedDigit()).foregroundColor(out ? .red : low ? .primary : .secondary)
+            Capsule().fill(Color.primary.opacity(0.1)).frame(width: 48, height: 3)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(low ? Color.orange : Color.primary.opacity(0.45)).frame(width: 48 * min(max(left ?? 0, 0), 100) / 100, height: 3)
+                }
+        }
+        .frame(width: 82, alignment: .trailing)
+        .help("\(name): \(Self.usageText(w))")
+        .accessibilityElement(children: .ignore).accessibilityLabel("\(name): \(Self.usageText(w)) left")
+    }
+
+    static func ageText(_ seconds: Int) -> String {
+        seconds < 60 ? "just now" : seconds < 3600 ? "\(seconds / 60)m ago" : "\(seconds / 3600)h ago"
+    }
+
+    /// Ticked agents first, including any that can no longer be read: there must be a row to untick.
+    static func agentRows(_ agents: [AgentUsage], picked: [String]) -> [AgentUsage] {
+        let gone = picked.filter { id in !agents.contains { $0.id == id } }.map { AgentUsage(id: $0, name: $0, error: "not logged in") }
+        return gone + agents.filter { picked.contains($0.id) } + agents.filter { !picked.contains($0.id) }
+    }
+
+    func agentsSection(_ agents: [AgentUsage]) -> some View {
+        let shown = Self.agentRows(agents, picked: m.picked)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text("Agents").font(.system(size: 13)).help("Updated \(m.usageAge)")
+                if m.checking { ProgressView().controlSize(.small).scaleEffect(0.6).frame(height: 10) }
+                Spacer()
+                ForEach(["5h left", "week left"], id: \.self) { Text($0).font(.system(size: 11)).foregroundColor(.secondary).frame(width: 82, alignment: .trailing) }
+            }
+            ForEach(shown) { a in agentRow(a) }
+        }
+    }
+
+    func agentRow(_ a: AgentUsage) -> some View {
+        let of = { (label: String) in a.windows.first { $0.label == label } }
+        // the monthly pool only matters here when it is all there is, or when it is what ran out
+        let month = of("month").flatMap { $0.left <= 0 || a.windows.count == 1 ? $0 : nil }
+        let picked = m.picked.contains(a.id)
+        return VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Button { m.togglePick(a.id) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: picked ? "checkmark.circle.fill" : "circle").foregroundColor(picked ? accent : .secondary)
+                        Text(a.name).lineLimit(1)
+                    }
+                    .font(.system(size: 12)).frame(minHeight: 22).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Tick if you're working on it").accessibilityLabel("Working on \(a.name)").accessibilityAddTraits(picked ? .isSelected : [])
+                Spacer(minLength: 4)
+                if a.error == nil {
+                    usageCell(of("5h"), "\(a.name), 5 hour")
+                    usageCell(of("week"), "\(a.name), week")
+                }
+            }
+            if let e = a.error { Text(e).font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true).padding(.leading, 20) }
+            if let month { Text("month left: \(Self.usageText(month))").font(.system(size: 11)).foregroundColor(month.left <= 0 ? .red : .secondary).padding(.leading, 20) }
+        }
+    }
+
     var focusSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            row("Focus Run", Binding(get: { m.draft.focus }, set: { m.setFocus($0) }))
+            row("Focus Run", "scope", Binding(get: { m.draft.focus }, set: { m.setFocus($0) }))
             if m.draft.focus {
                 Picker("Other apps", selection: $m.draft.others) {
                     Text("Leave").tag("leave"); Text("Slow").tag("slow"); Text("Freeze").tag("freeze")
                 }.pickerStyle(.segmented).labelsHidden()
                 if m.draft.others == "freeze" {
-                    Text("Frozen apps stop completely and resume when you open them. Apps playing audio are only slowed.")
+                    Text("Frozen apps resume when you open them.")
                         .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if m.draft.keep.isEmpty {
-                    Text("Choose the apps to keep working. Nothing is slowed until you do.").font(.system(size: 11)).foregroundColor(.secondary)
+                    Text("Click Keep on the apps you need.").font(.system(size: 11)).foregroundColor(.secondary)
                 }
                 ScrollView {
                     VStack(spacing: 2) {
-                        ForEach(Array(m.apps.enumerated()), id: \.element.id) { i, a in
+                        ForEach(m.apps) { a in
                             HStack(spacing: 9) {
                                 Image(nsImage: a.icon).resizable().frame(width: 22, height: 22)
                                 VStack(alignment: .leading, spacing: 0) {
@@ -191,15 +290,14 @@ struct PopoverView: View {
                                     .buttonStyle(.bordered).controlSize(.small).tint(a.state == "keep" ? accent : nil)
                             }
                             .opacity(a.state == "slow" ? 0.55 : a.state == "freeze" ? 0.4 : 1)
-                            .animation(anim(.easeOut(duration: 0.3), a.state), value: a.state)
+                            .animation(anim(.easeOut(duration: 0.15), a.state), value: a.state)
                             .transition(.opacity.combined(with: .move(edge: .top)))
-                            .animation(reduce ? nil : .easeInOut(duration: 0.28).delay(Double(i) * 0.03), value: m.draft.focus)
                         }
                     }
                 }
                 .frame(height: min(CGFloat(m.apps.count) * 36 + 4, 200))
             }
         }
-        .animation(anim(.easeInOut(duration: 0.28), m.draft.focus), value: m.draft.focus)
+        .animation(anim(.easeInOut(duration: 0.15), m.draft.focus), value: m.draft.focus)
     }
 }

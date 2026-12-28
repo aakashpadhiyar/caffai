@@ -131,12 +131,98 @@ for (n, s) in [("off", sOff), ("on", sOn), ("warning and safety lines", sLoud)] 
     check(s.width == 340, "\(n): popover is 340 wide", "\(s)")
     check(s.height > 150 && s.height < 640, "\(n): popover height is sensible", "\(s)")
 }
-check(sLoud.height > sOn.height, "warning and safety lines make room for themselves", "\(sOn.height) vs \(sLoud.height)")
+check(sLoud.height > sOn.height && sLoud.height - sOn.height < 50, "a helper problem adds one short row, and the safety details stay out", "\(sOn.height) vs \(sLoud.height)")
 check(m.helperText.contains("doesn't trust") && !m.helperOK, "settings words for an untrusted helper", m.helperText)
 var ready = Status(); ready.helper = true; ready.helperState = "ready"; m.st = ready
 check(m.helperText == "Ready" && m.helperOK, "settings words for a ready helper", m.helperText)
 var legacy = Status(); legacy.helper = true; m.st = legacy
 check(m.helperOK && m.helperText == "Installed", "an older engine's status still reads sensibly", m.helperText)
+
+// MARK: what each coding agent has left
+do {
+    let file = String((env["CAFFAI_FAKE_USAGE"] ?? "@").dropFirst())
+    let soon = Int(Date().timeIntervalSince1970) + 3600
+    try """
+    {"agents":[{"id":"claude","name":"Claude Code","windows":[{"label":"5h","left":93,"resetsAt":\(soon)},{"label":"week","left":0}]},
+               {"id":"codex","name":"Codex","error":"codex took longer than 30s","windows":[]}]}
+    """.write(toFile: file, atomically: true, encoding: .utf8)
+    m.st = on
+    m.usage = nil
+    let without = size(on)
+    m.refreshUsage(all: true)
+    check(until(10) { m.usage?.agents.count == 2 }, "usage is read through the bundled caffai", "\(String(describing: m.usage))")
+    let w = m.usage?.agents.first?.windows ?? []
+    check(PopoverView.usageText(w.first).hasPrefix("93% · "), "percent left and reset time", PopoverView.usageText(w.first))
+    check(PopoverView.usageText(w.last) == "0%", "no reset time: percent only", PopoverView.usageText(w.last))
+    check(PopoverView.usageText(nil) == "–", "no such limit")
+    check(PopoverView.usageText(UsageWindow(label: "5h", left: 0, resetsAt: 1)) == "–", "a reading from before the reset isn't shown")
+    let later = Int(Date().timeIntervalSince1970) + 7200
+    check(PopoverView.cellText(w.first) == "93%", "plenty left: just the percent", PopoverView.cellText(w.first))
+    check(PopoverView.cellText(UsageWindow(label: "5h", left: 18, resetsAt: later)).hasPrefix("18% · "), "nearly out: say when it resets")
+    check(PopoverView.cellText(w.last) == "0%" && PopoverView.cellText(nil) == "–", "a cell with no reset time")
+    let with = size(on); snap("agents")
+    check(with.width == 340 && with.height > without.height && with.height < 760, "the list makes room for itself", "\(without) → \(with)")
+    m.loadUsage()
+    check(m.usageAge == "just now", "says how fresh the numbers are", m.usageAge)
+    check(PopoverView.ageText(125) == "2m ago" && PopoverView.ageText(7300) == "2h ago" && PopoverView.ageText(5) == "just now", "age in words")
+    m.sleepOnLimit = false
+    check(Config.load().sleepOnLimit == false, "the switch is saved")
+    m.sleepOnLimit = true
+    let old = try JSONDecoder().decode(Config.self, from: Data(#"{"floor":35}"#.utf8))
+    check(old.sleepOnLimit && old.floor == 35, "on by default, also for an older config")
+    m.togglePick("codex")
+    check(Config.load().agents == ["codex"] && m.picked == ["codex"], "a ticked agent is saved for the core")
+    snap("picked")
+    let gone = PopoverView.agentRows(m.usage?.agents ?? [], picked: ["kimi"])
+    check(gone.first?.id == "kimi" && gone.first?.error == "not logged in" && gone.count == 3, "a ticked agent that went away keeps a row to untick")
+    m.togglePick("codex")
+    check(Config.load().agents.isEmpty, "unticking goes back to automatic")
+    m.usage = nil
+    try? FileManager.default.removeItem(at: Paths.usage)
+} catch { check(false, "usage", "\(error)") }
+
+// MARK: temperature settings
+do {
+    m.loadLimits()
+    check(m.limits.maxTemp == 45 && m.limits.openTemp == 50 && m.limits.lidHeat == "fair" && m.limits.openHeat == "serious", "defaults come from the core", "\(m.limits)")
+    m.setLimits { $0.maxTemp = 42; $0.openHeat = "critical" }
+    check(m.limits.maxTemp == 42 && m.limits.openHeat == "critical" && m.limits.openTemp == 50, "a setting reaches the core", "\(m.limits)")
+    m.resetLimits()
+    check(m.limits.maxTemp == 45 && Config.load().maxTemp == nil, "reset goes back to the defaults")
+}
+
+// MARK: saved settings
+do {
+    var c = Config.load(); c.floor = 40; c.hot = "warn"; c.sleepOnLimit = false; c.agents = ["codex"]; c.save()
+    let r = Config.load()
+    check(r.floor == 40 && r.hot == "warn" && !r.sleepOnLimit && r.agents == ["codex"], "settings survive a save and reload", "\(r)")
+    m.resetLimits()
+    let a = Config.load()
+    check(a.floor == 40 && a.agents == ["codex"] && !a.sleepOnLimit && a.hot == "end", "reset to defaults only touches the temperature settings", "\(a)")
+    c = a; c.floor = 20; c.sleepOnLimit = true; c.agents = []; c.save()
+}
+
+// MARK: the Settings window, in its real frame
+do {
+    for dark in [false, true] {
+        NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let win = settingsWindow(m), tabs = win.contentViewController as! SettingsTabs, frame = win.contentView!.superview!
+        for (i, t) in SettingsTab.allCases.enumerated() {
+            tabs.selectedTabViewItemIndex = i
+            _ = until(1) { tabs.fit(); return abs(win.contentLayoutRect.height - (tabs.tabViewItems[i].viewController?.preferredContentSize.height ?? 0)) < 2 }
+            frame.layoutSubtreeIfNeeded()
+            let page = tabs.tabViewItems[i].view!, r = page.convert(page.bounds, to: nil)
+            check(r.maxY <= win.contentLayoutRect.maxY + 1 && r.minY >= -1, "\(t.rawValue): nothing under the title bar or cut off", "\(r) in \(win.contentLayoutRect)")
+            check(r.width == 520 && r.height > 80 && r.height < 620, "\(t.rawValue): sensible size", "\(r.size)")
+            if let dir = env["CAFFAI_SNAP_DIR"], !dir.isEmpty, let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) {
+                frame.cacheDisplay(in: frame.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("settings-\(i)-\(dark ? "dark" : "light").png"))
+            }
+        }
+        check((win.toolbar?.items.count ?? 0) >= SettingsTab.allCases.count && win.toolbar?.visibleItems?.count == win.toolbar?.items.count, "every tab fits in the toolbar", "\(win.toolbar?.visibleItems?.count ?? 0) of \(win.toolbar?.items.count ?? 0)")
+    }
+    NSApplication.shared.appearance = nil
+}
 
 // MARK: polling never blocks the main thread
 cli(["off"]); stopTestEngine(); spin(1.5)

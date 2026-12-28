@@ -19,7 +19,8 @@ C="$T/caffai"
 mkdir -p "$T/support" "$T/cfg/caffai" "$T/work"
 export CAFFAI_SUPPORT="$T/support" CAFFAI_APP_ROOTS=/nonexistent/ XDG_CONFIG_HOME="$T/cfg"
 export CAFFAI_NO_NOTIFY=1 CAFFAI_CHECK_EVERY=1 CAFFAI_LID_PLIST="$T/no-such.plist"
-unset CAFFAI_FAKE_BATTERY CAFFAI_FAKE_HEAT CAFFAI_FAKE_TEMP CAFFAI_FAKE_LID CAFFAI_FAKE_SLEEPDISABLED
+# fixed readings: a low battery or a hot Mac must not fail the suite
+export CAFFAI_FAKE_BATTERY=80 CAFFAI_FAKE_HEAT=0 CAFFAI_FAKE_TEMP=30; unset CAFFAI_FAKE_LID CAFFAI_FAKE_SLEEPDISABLED
 cd "$T/work" || exit 2
 
 assertions() { pmset -g assertions 2>/dev/null | grep -c 'caffai' ; }
@@ -37,7 +38,7 @@ has()  { case "$OUT" in *"$2"*) ok;; *) bad "$1" "no '$2' in: $OUT";; esac; }
 hasnt(){ case "$OUT" in *"$2"*) bad "$1" "unexpected '$2' in: $OUT";; *) ok;; esac; }
 # wait up to $1 seconds for `caffai status -q` to exit with $2 (0 on, 1 off)
 waitfor() { i=0; while [ $i -lt $(($1*10)) ]; do "$C" status -q; [ $? -eq $2 ] && return 0; sleep 0.1; i=$((i+1)); done; return 1; }
-reset() { "$C" off >/dev/null 2>&1; waitfor 3 1; : >"$T/support/log.jsonl"; rm -f "$T/support/log.jsonl.1" "$T"/fake-*; unset CAFFAI_FAKE_BATTERY CAFFAI_FAKE_HEAT CAFFAI_FAKE_TEMP CAFFAI_FAKE_LID; rm -f "$T/cfg/caffai/config.toml"; }
+reset() { "$C" off >/dev/null 2>&1; waitfor 3 1; : >"$T/support/log.jsonl"; rm -f "$T/support/log.jsonl.1" "$T"/fake-*; export CAFFAI_FAKE_BATTERY=80 CAFFAI_FAKE_HEAT=0 CAFFAI_FAKE_TEMP=30; unset CAFFAI_FAKE_LID; rm -f "$T/cfg/caffai/config.toml"; }
 # the engine reads CAFFAI_FAKE_* once, when it starts: restart it whenever a test changes them
 engine_restart() { reset; pkill -f "$T/caffai serve" 2>/dev/null; i=0; while pgrep -f "$T/caffai serve" >/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done; }
 lastlog() { "$C" log --json 2>/dev/null | tail -${1:-1}; }
@@ -132,6 +133,59 @@ printf 'max_temp = "hot"\nbogus = 1\n' > "$T/cfg/caffai/config.toml"
 check "doctor reports bad config" 0 "$C" doctor;   has "bad value" "max_temp";  has "unknown key" "bogus"
 reset
 
+echo "== temperature with the lid open, and limits from Settings"
+engine_restart
+echo 30.0 > "$T/fake-temp"; export CAFFAI_FAKE_TEMP=@"$T/fake-temp"
+"$C" on 10m --floor 0 >/dev/null; waitfor 2 0 && ok || bad "starts cool"
+echo 48.0 > "$T/fake-temp"; sleep 2; "$C" status -q && ok || bad "48 is fine with the lid open"
+echo 51.0 > "$T/fake-temp"; waitfor 5 1 && ok || bad "a hot battery ends a lid-open session too"
+echo '{"openTemp":55,"maxTemp":42}' > "$T/support/config.json"
+"$C" on 10m --floor 0 >/dev/null; sleep 2; "$C" status -q && ok || bad "a higher limit from Settings is used"
+check "limits" 0 "$C" limits; has "open limit" '"openTemp":55'; has "closed limit" '"maxTemp":42'; has "reads the sensor" '"temp":51'
+run "$C" doctor; has "doctor shows the limits in use" "above 42°C"
+rm -f "$T/support/config.json"; export CAFFAI_FAKE_TEMP=30
+
+echo "== lid warning clears once the helper is fixed"
+engine_restart
+export CAFFAI_LID_PLIST="$T/later.plist" CAFFAI_FAKE_SLEEPDISABLED=1
+"$C" on 5m --lid --floor 0 >/dev/null 2>&1; run "$C" status; has "warns while the helper is missing" "warning:"
+printf '<plist><dict><key>ProgramArguments</key><array><string>x</string><string>%s</string></array></dict></plist>\n' "$C" > "$T/later.plist"
+sleep 3; run "$C" status; has "sees the new helper" "helper ready"; hasnt "drops the old warning" "warning:"
+engine_restart; rm -f "$T/later.plist"; export CAFFAI_LID_PLIST="$T/no-such.plist"; unset CAFFAI_FAKE_SLEEPDISABLED
+
+echo "== log-only heat, heat levels, lid floor, a helper that does nothing"
+# $1 heat, $2 battery %, $3 battery °C, $4 lid (1 shut); then `caffai on` with the rest
+rig() {
+  engine_restart
+  echo "$1" > "$T/fake-heat"; echo "$2" > "$T/fake-battery"; echo "$3" > "$T/fake-temp"; echo "$4" > "$T/fake-lid"
+  export CAFFAI_FAKE_HEAT=@"$T/fake-heat" CAFFAI_FAKE_BATTERY=@"$T/fake-battery" CAFFAI_FAKE_TEMP=@"$T/fake-temp" CAFFAI_FAKE_LID=@"$T/fake-lid"
+}
+stays() { sleep 2; "$C" status -q && ok || bad "$1"; }
+ends()  { waitfor 5 1 && ok || bad "$1"; }
+printf '[profile.warm]\nhot = "warn"\nuntil = "10m"\n' > "$T/cfg/caffai/profiles.toml"
+rig 0 80 30 0; "$C" warm >/dev/null 2>&1; echo 3 > "$T/fake-heat"; stays "log-only: the heat level doesn't end it"
+run "$C" log; has "log-only: the heat is logged" "thermal state serious"
+rig 0 80 30 1; "$C" warm --lid >/dev/null 2>&1; echo 48 > "$T/fake-temp"; ends "log-only never covers the temperature limit"
+rm -f "$T/cfg/caffai/profiles.toml"
+
+rig 0 80 30 0; echo 'open_heat = "critical"' > "$T/cfg/caffai/config.toml"
+"$C" on 10m >/dev/null; echo 2 > "$T/fake-heat"; stays "open_heat critical lets serious pass"
+echo 3 > "$T/fake-heat"; ends "open_heat critical still ends at critical"
+rig 0 80 30 1; echo 'lid_heat = "serious"' > "$T/cfg/caffai/config.toml"
+"$C" on 10m --lid >/dev/null 2>&1; echo 1 > "$T/fake-heat"; stays "lid_heat serious lets fair pass"
+echo 2 > "$T/fake-heat"; ends "lid_heat serious ends at serious"
+rig 0 80 30 1; "$C" on 10m --lid --floor 20 >/dev/null 2>&1; stays "lid session on at 80%"; echo 29 > "$T/fake-battery"; ends "a closed lid on battery stops below 30%"
+
+rig 0 80 30 0; echo '{"openTemp":0}' > "$T/support/config.json"
+"$C" on 10m >/dev/null; echo 60 > "$T/fake-temp"; stays "0 turns the temperature limit off"
+rm -f "$T/support/config.json"
+
+engine_restart
+export CAFFAI_LID_PLIST="$T/later.plist" CAFFAI_FAKE_SLEEPDISABLED=0
+printf '<plist><dict><key>ProgramArguments</key><array><string>x</string><string>%s</string></array></dict></plist>\n' "$C" > "$T/later.plist"
+"$C" on 10m --lid --floor 0 >/dev/null 2>&1; sleep 8; run "$C" status; has "a helper that leaves sleep on is reported" "didn't respond"
+engine_restart; rm -f "$T/later.plist"; export CAFFAI_LID_PLIST="$T/no-such.plist"; unset CAFFAI_FAKE_SLEEPDISABLED
+
 echo "== update keeps the end time"
 "$C" on 30m >/dev/null
 python3 - "$C" "$T" <<'PY' || bad "update over the socket"
@@ -199,6 +253,11 @@ sleep 30 & SP=$!
 check "watch pid" 0 "$C" watch pid $SP;           waitfor 2 0 && ok || bad "watch pid starts"
 kill $SP; wait $SP 2>/dev/null; waitfor 5 1 && ok || bad "watch pid ends when the process exits"
 check "watch pid that doesn't exist" 1 "$C" watch pid 999999
+# a watched download: on while it grows, over once it has stopped for 30 s
+: > big.dmg; "$C" watch file big.dmg >/dev/null; n=0; while [ $n -lt 40 ]; do sleep 1; echo . >> big.dmg; n=$((n+1)); done
+"$C" status -q && ok || bad "watch file stays on while it grows"
+waitfor 55 1 && ok || bad "watch file ends once it stops growing"
+run "$C" log; has "watch file says why" "stopped growing"; rm -f big.dmg
 check "watch file that doesn't exist" 2 "$C" watch file nothing-here
 check "watch needs a target" 2 "$C" watch
 reset

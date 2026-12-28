@@ -5,8 +5,10 @@ use crate::lid::{self, HelperState};
 use crate::proto::{describe, until_text, Req, Resp, SessionSpec, Status};
 use crate::safety::{self, Inputs, Limits, MAX_TTL};
 use crate::sys::{self, dimmer, Awake, Hold};
+use crate::usage::{self, Snapshot};
 use crate::util::{log_event, now, Config, Res, MACHINE};
 use std::collections::HashMap;
+use std::sync::mpsc;
 use std::time::Instant;
 
 #[derive(Default)]
@@ -30,10 +32,14 @@ pub struct Engine {
     by: String,
     lid_since: Option<i64>,
     lid_checked: bool,
+    helper_ready_at: Option<i64>,
     warning: Option<String>,
     limits: Limits,
     /// Readings from the last safety check, so `status` (polled every second) doesn't query hardware each time.
     seen: Option<Inputs>,
+    /// What each agent had left when last asked, and the answer we are waiting for.
+    usage: Option<Snapshot>,
+    usage_rx: Option<mpsc::Receiver<Snapshot>>,
 }
 
 /// How often the safety rules run, in ticks (seconds). CAFFAI_CHECK_EVERY=1 lets tests finish quickly.
@@ -64,7 +70,8 @@ impl Engine {
         self.by = by.to_string();
         self.lid_since = s.lid.then(now);
         self.lid_checked = false;
-        self.warning = if s.lid { Self::helper_warning() } else { None };
+        self.warning = if s.lid { Self::helper_warning(lid::state()) } else { None };
+        self.helper_ready_at = None;
         self.seen = Some(now_in);
         self.signal_seen = s.until.kind == "signal" && self.signals.get(s.until.name.as_deref().unwrap_or("")).is_some_and(|t| *t > now());
         self.spec = Some(s);
@@ -88,15 +95,15 @@ impl Engine {
             lid_closed: s.lid && sys::lid_closed(),
             battery: sys::power(),
             heat: sys::heat(),
-            temp: if s.lid && l.max_temp > 0.0 { sys::temp_c() } else { None },
+            temp: if l.max_temp > 0.0 || l.open_temp > 0.0 { sys::temp_c() } else { None },
             lid_secs,
             floor: s.floor.unwrap_or_else(|| Config::load().floor),
             hot_end: s.hot == "end",
         }
     }
 
-    fn helper_warning() -> Option<String> {
-        match lid::state() {
+    fn helper_warning(state: HelperState) -> Option<String> {
+        match state {
             HelperState::Ready => None,
             st => Some(format!("closed-lid mode won't work yet: {}", st.describe())),
         }
@@ -128,7 +135,8 @@ impl Engine {
         if s.lid && !cur.lid {
             self.lid_since = Some(now());
             self.lid_checked = false;
-            self.warning = Self::helper_warning();
+            self.helper_ready_at = None;
+            self.warning = Self::helper_warning(lid::state());
         }
         if !s.lid { dimmer::restore(); self.lid_since = None; self.warning = None }
         self.lid_held = s.lid;
@@ -159,6 +167,8 @@ impl Engine {
         self.lid_since = None;
         self.warning = None;
         self.seen = None;
+        self.usage = None; // a new session asks again, rather than act on what an earlier one heard
+        self.usage_rx = None;
         dimmer::restore();
         self.focus.restore_all();
         self.spec = None;
@@ -198,7 +208,16 @@ impl Engine {
             let left = self.signals.get(&name).map(|t| *t - now()).unwrap_or(0).max(0);
             (name, left)
         });
-        safety::lines(&self.limits, i, lease.as_ref().map(|(n, l)| (n.as_str(), *l)), MACHINE)
+        let mut lines = safety::lines(&self.limits, i, lease.as_ref().map(|(n, l)| (n.as_str(), *l)), MACHINE);
+        if Self::waits_on_agents(s) {
+            let picked: Vec<String> = Config::load().agents.iter().map(|id| usage::name(id)).collect();
+            lines.push(match picked.as_slice() {
+                [] => "sleeps when an agent runs out".into(),
+                [one] => format!("sleeps when {one} runs out"),
+                many => format!("sleeps when {} run out", many.join(" + ")),
+            });
+        }
+        lines
     }
 
     pub fn handle(&mut self, r: &Req) -> Resp {
@@ -257,14 +276,19 @@ impl Engine {
         let Some(s) = self.spec.clone() else { return };
         let t = now();
         if s.lid { dimmer::follow(sys::clamshell_closed()) } // the real lid: a test's fake lid never touches the real brightness
-        if s.lid && !self.lid_checked && self.lid_since.is_some_and(|l| t - l >= 5) {
-            // the helper was supposed to switch sleep off by now. If pmset says it didn't, tell the user while they can still act.
-            self.lid_checked = true;
-            if lid::state() == HelperState::Ready && sys::sleep_off() == Some(false) {
-                let w = "the lid helper didn't respond: sleep is not disabled, so the Mac may sleep when the lid closes. Try: caffai lid install";
-                self.warning = Some(w.into());
-                log_event("warn", w);
-                sys::notify(w);
+        if s.lid && !self.lid_checked {
+            let state = lid::state();
+            self.warning = Self::helper_warning(state); // clears as soon as a reinstall fixes it
+            if state != HelperState::Ready { self.helper_ready_at = None }
+            else if t - *self.helper_ready_at.get_or_insert(t) >= 5 {
+                // the helper was supposed to switch sleep off by now. If pmset says it didn't, tell the user while they can still act.
+                self.lid_checked = true;
+                if sys::sleep_off() == Some(false) {
+                    let w = "the lid helper didn't respond: sleep is not disabled, so the Mac may sleep when the lid closes. Try: caffai lid install";
+                    self.warning = Some(w.into());
+                    log_event("warn", w);
+                    sys::notify(w);
+                }
             }
         }
         if !self.focus.ledger.is_empty() { self.focus.thaw_frontmost() }
@@ -296,6 +320,7 @@ impl Engine {
             self.seen = Some(i.clone());
             if let Some(why) = safety::verdict(&self.limits, &i, MACHINE) { return self.stop_unasked(&why) }
             if i.heat >= 2 && !self.warned_hot { self.warned_hot = true; log_event("warn", "thermal state serious") } // hot = warn
+            if let Some(why) = self.ran_out(&s, t) { return self.stop_unasked(&why) }
         }
         if s.until.kind == "file" && self.n % 10 == 0 {
             let path = s.until.name.clone().unwrap_or_default();
@@ -306,6 +331,32 @@ impl Engine {
             }
         }
         if self.n % 3 == 0 { self.heavy_tick() }
+    }
+
+    /// The session waits on coding agents: it has no command, app or download of its own to wait for.
+    fn waits_on_agents(s: &SessionSpec) -> bool { s.lid && matches!(s.until.kind.as_str(), "forever" | "at" | "signal") && Config::load().sleep_on_limit }
+
+    /// Why a closed-lid session is now pointless: an agent used in it has run out, and no agent is still writing.
+    /// Agents are only asked once everything is quiet, at most every 5 minutes, and never on this thread.
+    fn ran_out(&mut self, s: &SessionSpec, t: i64) -> Option<String> {
+        if let Some(u) = self.usage_rx.as_ref().and_then(|rx| rx.try_recv().ok()) { self.usage = Some(u); self.usage_rx = None }
+        if !Self::waits_on_agents(s) || !sys::lid_closed() { return None }
+        let active = usage::activity();
+        if active.values().any(|last| t - last < usage::quiet_secs()) { return None }
+        let since = self.since?;
+        let used = |id: &str| active.get(id).is_some_and(|last| *last >= since);
+        let picked = Config::load().agents;
+        // nothing picked: wait until an agent has worked. Picked: give a new session the same quiet time first
+        if if picked.is_empty() { !active.keys().any(|id| used(id)) } else { t - since < usage::quiet_secs() } { return None }
+        let age = self.usage.as_ref().map(|u| t - u.fetched_at);
+        if age.is_none_or(|a| a >= 300) && self.usage_rx.is_none() {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || { let _ = tx.send(usage::snapshot()); });
+            self.usage_rx = Some(rx);
+        }
+        // a reading that couldn't be refreshed for 10 minutes is too old to act on
+        let u = self.usage.as_ref().filter(|u| t - u.fetched_at < 600)?;
+        usage::exhausted(&u.agents, &picked, &used, t)
     }
 
     fn heavy_tick(&mut self) {

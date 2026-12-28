@@ -275,15 +275,23 @@ fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
 
 pub fn proc_start(pid: i32) -> Option<i64> { bsd_info(pid).map(|i| i.pbi_start_tvsec as i64) }
 
-/// Every process owned by the current user.
-pub fn list_procs() -> Vec<Proc> {
+fn all_pids() -> Vec<i32> {
     let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
     if n <= 0 { return vec![] }
     let mut pids = vec![0i32; n as usize + 64];
     let got = unsafe { libc::proc_listallpids(pids.as_mut_ptr() as *mut c_void, (pids.len() * 4) as i32) };
-    let (uid, roots) = (unsafe { libc::getuid() }, app_roots());
     pids.truncate(got.max(0) as usize);
-    pids.into_iter().filter(|p| *p > 0).filter_map(|pid| {
+    pids.retain(|p| *p > 0);
+    pids
+}
+
+/// Is any process, root's included, running a program of this name? Every status asks, so it starts no `pgrep`.
+pub fn running(name: &str) -> bool { all_pids().into_iter().any(|p| proc_path(p).rsplit('/').next() == Some(name)) }
+
+/// Every process owned by the current user.
+pub fn list_procs() -> Vec<Proc> {
+    let (uid, roots) = (unsafe { libc::getuid() }, app_roots());
+    all_pids().into_iter().filter_map(|pid| {
         let info = bsd_info(pid).filter(|i| i.pbi_uid == uid)?;
         let path = proc_path(pid);
         Some(Proc { pid, ppid: info.pbi_ppid as i32, start: info.pbi_start_tvsec as i64, app: app_of(&path, &roots), path, unit: None })
@@ -369,4 +377,14 @@ pub fn sleep_disabled() -> Option<bool> {
 pub fn notify_now(msg: &str) {
     let esc = msg.replace('\\', "\\\\").replace('"', "\\\"");
     let _ = std::process::Command::new("/usr/bin/osascript").args(["-e", &format!("display notification \"{esc}\" with title \"caffai\"")]).spawn().map(|mut c| { std::thread::spawn(move || { let _ = c.wait(); }); });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn running_finds_a_program_by_name() {
+        assert!(super::running(&super::proc_name(std::process::id() as i32)));
+        assert!(super::running("launchd"), "other users' processes are visible too");
+        assert!(!super::running("no-such-program-caffai"));
+    }
 }

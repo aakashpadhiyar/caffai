@@ -1,6 +1,6 @@
 cask "caffai" do
-  version "0.1.1"
-  sha256 "e71035f32b4845196275a06daad870c3e9c73038cbd27ba9d7587dcb4da95f6d"
+  version "0.2.0"
+  sha256 "1b1176de5393b1a7b9d004581010eb3842e118617b4ad2867757cc9cf6f2e172"
 
   url "https://github.com/aakashpadhiyar/caffai/releases/download/v#{version}/caffai.dmg"
   name "caffai"

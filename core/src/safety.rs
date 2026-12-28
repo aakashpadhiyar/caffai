@@ -1,7 +1,8 @@
 //! When caffai ends a session by itself, as pure functions so every edge can be unit-tested.
 //! Limits come from ~/.config/caffai/config.toml (the Swift app never writes that file, so it can't wipe them).
+//! The temperature ones can also be set in the app's Settings (config.json), which wins for the keys it saved.
 use crate::duration::parse_seconds;
-use crate::util::{config_toml_path, fmt_left};
+use crate::util::{config_path, config_toml_path, fmt_left};
 
 pub const MAX_TTL: i64 = 3600; // a hook that stops reporting must not keep the machine awake for more than an hour
 
@@ -17,14 +18,31 @@ pub struct Limits {
     pub lid_floor: i64,
     /// Lid closed on battery: end at this thermal level (1 fair, 2 serious).
     pub lid_heat: u8,
+    /// Lid open: end the session when the battery is warmer than this, in °C. 0 turns it off.
+    pub open_temp: f64,
+    /// Lid open: end at this thermal level (2 serious, 3 critical).
+    pub open_heat: u8,
 }
 
 impl Default for Limits {
-    fn default() -> Self { Limits { signals: vec![], max_temp: 45.0, lid_max: 4 * 3600, lid_floor: 30, lid_heat: 1 } }
+    fn default() -> Self { Limits { signals: vec![], max_temp: 45.0, lid_max: 4 * 3600, lid_floor: 30, lid_heat: 1, open_temp: 50.0, open_heat: 2 } }
 }
 
 impl Limits {
-    pub fn load() -> Limits { Limits::parse(&std::fs::read_to_string(config_toml_path()).unwrap_or_default()).0 }
+    pub fn load() -> Limits {
+        let mut l = Limits::parse(&std::fs::read_to_string(config_toml_path()).unwrap_or_default()).0;
+        if let Some(v) = std::fs::read(config_path()).ok().and_then(|d| serde_json::from_slice(&d).ok()) { l.overlay(&v) }
+        l
+    }
+
+    /// What Settings saved, over the file and the defaults. Anything out of range is ignored.
+    pub fn overlay(&mut self, v: &serde_json::Value) {
+        let temp = |k: &str| v[k].as_f64().filter(|n| (0.0..150.0).contains(n));
+        if let Some(t) = temp("maxTemp") { self.max_temp = t }
+        if let Some(t) = temp("openTemp") { self.open_temp = t }
+        match v["lidHeat"].as_str() { Some("fair") => self.lid_heat = 1, Some("serious") => self.lid_heat = 2, _ => {} }
+        match v["openHeat"].as_str() { Some("serious") => self.open_heat = 2, Some("critical") => self.open_heat = 3, _ => {} }
+    }
 
     /// Settings and the problems found in the text. A bad value is reported and its default kept.
     pub fn parse(text: &str) -> (Limits, Vec<String>) {
@@ -54,6 +72,15 @@ impl Limits {
                     Some("fair") => l.lid_heat = 1,
                     Some("serious") => l.lid_heat = 2,
                     _ => fail("should be \"fair\" or \"serious\""),
+                },
+                "open_temp" => match val.as_float().or_else(|| val.as_integer().map(|i| i as f64)).filter(|n| (0.0..150.0).contains(n)) {
+                    Some(n) => l.open_temp = n,
+                    None => fail("should be a number of degrees Celsius, 0 to turn it off"),
+                },
+                "open_heat" => match val.as_str() {
+                    Some("serious") => l.open_heat = 2,
+                    Some("critical") => l.open_heat = 3,
+                    _ => fail("should be \"serious\" or \"critical\""),
                 },
                 other => bad.push(format!("config.toml: unknown key '{other}'")),
             }
@@ -95,14 +122,17 @@ pub fn verdict(l: &Limits, i: &Inputs, machine: &str) -> Option<String> {
             return Some(format!("battery {pct}% is below the {eff}% floor{}", if eff > i.floor { " (lid closed)" } else { "" }));
         }
     }
+    let closed = i.lid_session && i.lid_closed;
     if i.hot_end {
-        if i.heat >= 2 { return Some(format!("the {machine} is running hot ({})", crate::sys::thermal_name(i.heat))) }
+        // a shut lid never goes past "serious", whatever the open lid allows
+        if i.heat >= if closed { 2 } else { l.open_heat } { return Some(format!("the {machine} is running hot ({})", crate::sys::thermal_name(i.heat))) }
         if i.lid_session && i.lid_closed && on_battery(i).is_some() && i.heat >= l.lid_heat {
             return Some(format!("the {machine} is getting warm with the lid closed ({})", crate::sys::thermal_name(i.heat)));
         }
     }
-    if let (true, true, Some(t)) = (i.lid_session && i.lid_closed, l.max_temp > 0.0, i.temp) {
-        if t > l.max_temp { return Some(format!("battery is at {t:.1}°C, above the {:.0}°C limit for a closed lid", l.max_temp)) }
+    let limit = if closed { l.max_temp } else { l.open_temp };
+    if let Some(t) = i.temp.filter(|t| limit > 0.0 && *t > limit) {
+        return Some(format!("battery is at {t:.1}°C, above the {limit:.0}°C limit{}", if closed { " for a closed lid" } else { "" }));
     }
     if i.lid_session && l.lid_max > 0 && i.lid_secs >= l.lid_max {
         return Some(format!("closed-lid session reached its {} limit", fmt_left(l.lid_max)));
@@ -122,8 +152,11 @@ pub fn lines(l: &Limits, i: &Inputs, lease: Option<(&str, i64)>, machine: &str) 
         None => {}
     }
     v.push(format!("thermal: {}", crate::sys::thermal_name(i.heat)));
+    if let Some(t) = i.temp {
+        let limit = if i.lid_session && i.lid_closed { l.max_temp } else { l.open_temp };
+        v.push(format!("battery temperature {t:.1}°C{}", if limit > 0.0 { format!(" · ends above {limit:.0}°C") } else { String::new() }));
+    }
     if i.lid_session {
-        if let Some(t) = i.temp { v.push(format!("battery temperature {t:.1}°C · ends above {:.0}°C with the lid closed", l.max_temp)) }
         if l.lid_max > 0 { v.push(format!("lid cap: {} left of {}", fmt_left(l.lid_max - i.lid_secs), fmt_left(l.lid_max))) }
         if !i.lid_closed { v.push(format!("lid is open: the {machine} limits apply once it closes")) }
     }
@@ -172,11 +205,35 @@ mod tests {
     fn temperature_limit() {
         assert!(v(&Inputs { temp: Some(45.1), ..lid(80) }).unwrap().contains("45.1°C"));
         assert_eq!(v(&Inputs { temp: Some(45.0), ..lid(80) }), None, "the limit itself is allowed");
-        assert_eq!(v(&Inputs { temp: Some(60.0), ..batt(80) }), None, "only a closed lid session is limited");
-        assert_eq!(v(&Inputs { temp: Some(60.0), lid_closed: false, ..lid(80) }), None, "lid open: it can breathe");
+        assert_eq!(v(&Inputs { temp: Some(50.0), ..batt(80) }), None, "lid open: more room, 50 is still fine");
+        assert!(v(&Inputs { temp: Some(50.1), ..batt(80) }).unwrap().contains("above the 50°C limit"));
+        assert!(v(&Inputs { temp: Some(60.0), lid_closed: false, ..lid(80) }).is_some(), "a lid session with the lid open uses the open limit");
+        let open_off = Limits { open_temp: 0.0, ..Default::default() };
+        assert_eq!(verdict(&open_off, &Inputs { temp: Some(60.0), ..batt(80) }, "Mac"), None, "0 turns it off");
         assert_eq!(v(&Inputs { temp: None, ..lid(80) }), None, "no sensor, no stop");
         let off = Limits { max_temp: 0.0, ..Default::default() };
         assert_eq!(verdict(&off, &Inputs { temp: Some(90.0), ..lid(80) }, "Mac"), None);
+    }
+
+    #[test]
+    fn open_heat_level() {
+        let critical = Limits { open_heat: 3, ..Default::default() };
+        assert_eq!(verdict(&critical, &Inputs { heat: 2, ..batt(80) }, "Mac"), None, "open = critical lets serious pass");
+        assert!(verdict(&critical, &Inputs { heat: 3, ..batt(80) }, "Mac").is_some());
+        let plugged = Inputs { battery: Some((80, true)), heat: 2, ..lid(80) };
+        assert!(verdict(&critical, &plugged, "Mac").is_some(), "a closed lid never goes past serious");
+    }
+
+    #[test]
+    fn settings_win_over_the_file() {
+        let base = Limits::parse("max_temp = 40\nopen_temp = 48\nopen_heat = \"critical\"").0;
+        assert_eq!((base.max_temp, base.open_temp, base.open_heat), (40.0, 48.0, 3));
+        let mut l = base.clone();
+        l.overlay(&serde_json::json!({ "floor": 20, "maxTemp": 42, "lidHeat": "serious" }));
+        assert_eq!((l.max_temp, l.open_temp, l.lid_heat, l.open_heat), (42.0, 48.0, 2, 3), "only what Settings saved changes");
+        let mut bad = base.clone();
+        bad.overlay(&serde_json::json!({ "maxTemp": "hot", "openTemp": 900, "openHeat": "fair" }));
+        assert_eq!(bad, base, "nonsense is ignored");
     }
 
     #[test]
