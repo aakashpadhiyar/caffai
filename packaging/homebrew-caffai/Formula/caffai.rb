@@ -1,8 +1,8 @@
 class Caffai < Formula
   desc "Keep your computer awake from the terminal, with per-project profiles"
   homepage "https://aakashpadhiyar.github.io/caffai/"
-  url "https://github.com/aakashpadhiyar/caffai/releases/download/v0.2.0/caffai-0.2.0.tar.gz"
-  sha256 "17cc3b1dc6454b9115d5cb57ead93fb22df0e4d91cf3231376f12635514b21ca"
+  url "https://github.com/aakashpadhiyar/caffai/releases/download/v0.2.1/caffai-0.2.1.tar.gz"
+  sha256 "34117e6af88638e5acb20f5a3c3d598b810e3afada60c11043e6cee1075e278b"
   license "MIT"
 
   depends_on "rust" => :build

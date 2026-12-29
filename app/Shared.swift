@@ -6,7 +6,7 @@ import Darwin
 enum Dev {
     static let name = "Aakash Padhiyar"
     static let website = URL(string: "https://aakashpadhiyar.github.io/")!
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0"
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.1"
 }
 
 struct CaffaiError: Error, CustomStringConvertible {
